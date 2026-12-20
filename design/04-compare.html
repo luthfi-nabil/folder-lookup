@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D5 (Compare). Covers AC-10.1, 10.2.
+     Sample data only: nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Compare</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+/* Sizes in MB for the three kept versions, newest first. null means the item was not there. */
+const V=['19 Dec 2026 14:05','12 Dec 2026 09:31','2 Dec 2026 18:20'];
+const T=['D:\\Projects',[
+ ['map-renderer',[['target',[['release.bin',9830,6144,5990],['debug.pdb',4198,4198,3880]]],['tiles-2026.pack',3277,null,null],['README.md',.02,.02,.02]]],
+ ['photo-sorter',[['cache',[['thumbs.db',412,2970,2644]]],['samples.zip',1843,1843,1843]]],
+ ['old-website',[['backup.tar',null,5222,5222],['images.zip',null,890,890]]],
+ ['field-notes',[['audio.wav',2150,1536,null],['notes.txt',.3,.2,null]]],
+ ['shared-fonts.zip',624,624,624]]];
+page('04-compare.html',(id,el)=>{
+  let a=1,b=0,f={new:'New',removed:'Removed'}[id]||'All';
+  const head=(t,x='')=>`<div class="head"><div class="grow"><h2 class="h-screen">Compare ${esc(T[0])}</h2><p class="sub">${t}</p></div><a class="btn" href="03-results.html">Back to results</a></div>${x}`;
+  if(id==='one'){
+    el.innerHTML=shell(head('1 saved version, from 19 Dec 2026 14:05')+`<div class="empty"><h3 class="h-part">Nothing to compare yet</h3><p>Comparing needs two saved versions of the same folder. Scan D:\\Projects again later, then come back here.</p><p>Only complete full scans are saved. Quick and partial scans are not.</p><a class="btn main" href="02-progress.html">Scan D:\\Projects again</a></div>`);
+    return;
+  }
+  const delta=r=>(r.w||0)-(r.o||0), sg=x=>x===0?'0 B':(x>0?'+':'−')+size(Math.abs(x)*MB), mb=x=>size(x==null?null:x*MB);
+  const draw=()=>{
+    const rows=[],cn={New:0,Removed:0,Grew:0,Shrank:0};
+    const walk=(n,d)=>{
+      const i=rows.push(null)-1,kids=Array.isArray(n[1]);let o,w;
+      if(kids){const c=n[1].map(x=>walk(x,d+1)),s=k=>{const v=c.map(x=>x[k]).filter(x=>x!=null);return v.length?v.reduce((p,q)=>p+q,0):null};o=s(0);w=s(1)}
+      else{o=n[1+a];w=id==='same'?o:n[1+b]}
+      const st=o==null&&w==null?null:o==null?'New':w==null?'Removed':w>o?'Grew':w<o?'Shrank':'Same';
+      if(!kids&&cn[st]!=null)cn[st]++;
+      rows[i]={n:n[0],d,kids,o,w,st,end:rows.length};return [o,w];
+    };
+    walk(T,0);
+    const root=rows[0],ok=r=>r.st&&(f==='All'||r.st===f||f==='Changed'&&/Grew|Shrank/.test(r.st));
+    const vis=rows.filter((r,i)=>ok(r)&&!(f==='Changed'&&r.kids)||r.kids&&r.st&&rows.slice(i+1,r.end).some(x=>!x.kids&&ok(x)));
+    const mx=Math.max(1,...rows.slice(1).map(r=>Math.abs(delta(r))));
+    const pick=(k,v,other)=>`<label>${k}<select class="field" id="${k}">${V.map((t,i)=>`<option value="${i}" ${i===v?'selected':''} ${k==='Older'&&i<=other||k==='Newer'&&i>=other?'disabled':''}>${t}</option>`).join('')}</select></label>`;
+    const row=r=>{
+      const x=delta(r),w=Math.abs(x)/mx*50;
+      return `<div class="gr row"><div class="nm" style="padding-left:${r.d*20+8}px"><span class="ic ${r.kids?'':'f'}">${ic(r.kids?'folder':'file')}</span><span class="cut">${esc(r.n)}</span></div><div>${r.st==='New'?'<span class="badge good">New</span>':r.st==='Removed'?'<span class="badge bad-t">Removed</span>':`<span class="sub">${r.st}</span>`}</div><div class="r">${mb(r.o)}</div><div class="r">${mb(r.w)}</div><div class="r">${sg(x)}</div>${r.d?`<div class="delta"><i class="${x>0?'up':''}" style="${x>0?'left:50%':'right:50%'};width:${w}%"></i></div>`:'<span></span>'}</div>`;
+    };
+    const top=head(`3 saved versions. The next complete full scan replaces the oldest, from ${V[2]}.`,`<div class="vers">${pick('Older',a,b)}${pick('Newer',b,a)}</div>`);
+    el.innerHTML=shell(top+(id==='same'?'<div class="empty"><h3 class="h-part">No differences</h3><p>Every file and folder has the same size in both versions, and nothing was added or removed.</p></div>':
+     `<div class="sum"><dl class="facts"><div><dt>Total change</dt><dd>${sg(delta(root))}</dd></div><div><dt>Older</dt><dd>${mb(root.o)}</dd></div><div><dt>Newer</dt><dd>${mb(root.w)}</dd></div><div><dt>New files</dt><dd>${cn.New}</dd></div><div><dt>Removed files</dt><dd>${cn.Removed}</dd></div></dl>
+     <div class="seg" role="group" aria-label="Show">${['All','Changed','New','Removed'].map(x=>`<button aria-pressed="${x===f}">${x}</button>`).join('')}</div></div>
+     <div class="grid cmp"><div class="gr hd sub"><div>Name</div><div>Result</div><div class="r">Older</div><div class="r">Newer</div><div class="r">Change</div><div style="justify-content:space-between"><span>Smaller</span><span>Larger</span></div></div>
+     ${vis.length?vis.map(row).join(''):'<div class="empty"><p>No items of this kind between these two versions.</p></div>'}</div>`));
+    $('#Older',el).onchange=e=>{a=+e.target.value;draw();$('#Older',el).focus()};
+    $('#Newer',el).onchange=e=>{b=+e.target.value;draw();$('#Newer',el).focus()};
+    $$('.seg button',el).forEach(x=>x.onclick=()=>{f=x.textContent;draw();$$('.seg button',el).find(y=>y.textContent===f).focus()});
+  };
+  draw();
+});
+</script></body></html>

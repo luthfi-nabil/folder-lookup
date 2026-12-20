@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D3 (Progress). Covers AC-1.4, 3.4, 3.5, 4.3a and the 2 GB memory warning in specs.md.
+     Sample data only: the counters are simulated and nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Progress</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const NOW='Scanning now', one=[['C:\\',NOW]], three=[['D:\\Projects','Finished, 41.20 GB'],['C:\\',NOW],['E:\\','Waiting']];
+const S2={
+  normal:{files:128406,folders:14982,gb:71.4,sec:52,q:one},
+  performance:{files:402118,folders:51007,gb:188.3,sec:21,q:one,perf:1},
+  queue:{files:64210,folders:7733,gb:38.9,sec:27,q:three,perf:1},
+  'near-limit':{files:181240,folders:19016,gb:96.7,sec:76,q:one,
+    b:banner('note','info','<b>200,000 items found.</b> Normal mode stops at 500,000 and keeps what it has found. Performance mode has no limit.')},
+  memory:{files:9412880,folders:804112,gb:2210.6,sec:611,q:[['N:\\Render output',NOW]],perf:1,path:'N:\\Render output\\Frames\\Sequence 0412\\tiles',
+    b:banner('warn','warn','<b>This scan is using 2 GB of memory.</b> At 4 GB it stops and keeps what it has found. Scanning a smaller folder needs less.')},
+  stopping:{files:211904,folders:24210,gb:112.8,sec:88,q:one,stop:1}
+};
+const clock=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+page('02-progress.html',(id,el)=>{
+  const o={...S2[id]},pos=o.q.findIndex(x=>x[1]===NOW)+1,cur=o.q[pos-1][0],many=o.q.length>1,kind=drv(cur)[1];
+  const paths=o.path?[o.path]:['Users\\Sample\\AppData\\Local\\Packages','Users\\Sample\\Pictures\\2024\\Lisbon','Projects\\map-renderer\\target\\release\\deps','Program Files\\Studio Tools\\plugins'].map(p=>cur+p);
+  const pct=()=>(o.files+o.folders)/5000;
+  const meter=o.perf?'<div class="ruler busy" role="progressbar" aria-label="Scanning"><i></i></div>'
+    :`<div class="limit"><div class="ruler" role="meter" aria-label="Files and folders found, against the normal mode limit" aria-valuemin="0" aria-valuemax="500000" aria-valuenow="${o.files+o.folders}"><i id="bar" style="width:${pct()}%"></i>${[10,20,30,50,60,70,80,90].map(x=>`<b style="left:${x}%"></b>`).join('')}<span class="mk" style="left:40%"></span></div><div class="scale"><span style="left:0">0 files and folders</span><span style="left:40%">200,000<br>notice</span><span style="left:100%">500,000<br>normal mode stops here</span></div></div>`;
+  el.innerHTML=shell(`${o.b||''}<div class="prog"><div class="main-col">
+   <div><h2 class="h-screen">${o.stop?'Stopping the scan of':'Scanning'} ${cur}</h2><p class="sub">Full scan, ${o.perf?'performance':'normal'} mode, ${kind==='Network'?'network drive':kind}${many?`. ${pos} of ${o.q.length} in the queue`:''}</p></div>
+   <div><div class="count" id="fi">${nf(o.files)}</div><p class="sub">files found</p></div>
+   <dl class="facts"><div><dt>Folders</dt><dd id="fo">${nf(o.folders)}</dd></div><div><dt>Size so far</dt><dd id="sz">${size(o.gb*GB)}</dd></div><div><dt>Time</dt><dd id="t">${clock(o.sec)}</dd></div></dl>
+   ${meter}
+   <div class="now"><p class="sub small">Current folder</p><p class="cut" id="cf">${esc(paths[0])}</p></div>
+   <div class="actions">${o.stop?'<button class="btn big" disabled>Stopping, keeping what was found</button>':`<a class="btn big" href="03-results.html#cancelled">Cancel ${many?'this scan':'scan'}</a>${many?'<a class="btn quiet big" href="03-results.html#cancelled">Cancel all</a>':''}`}</div>
+  </div><aside><h3 class="h-part">Scan order</h3><ol class="queue tall">${o.q.map((x,i)=>`<li><span class="n num">${i+1}</span><span class="grow">${x[1]===NOW?`<b>${esc(x[0])}</b>`:esc(x[0])}<br><span class="small sub">${x[1]===NOW&&o.stop?'Stopping':x[1]}</span></span>${/^Fin/.test(x[1])?`<span style="color:var(--good-ink)">${ic('ok')}</span>`:''}</li>`).join('')}</ol></aside></div>`);
+  if(o.stop||matchMedia('(prefers-reduced-motion:reduce)').matches)return;
+  let n=0;const cap=o.files+40000;
+  return setInterval(()=>{ /* one update per 100 ms, as in specs.md */
+    if(o.files>cap)return;n++;o.files+=120+n%7*9;o.folders+=14;o.gb+=.06;o.sec+=.1;
+    $('#fi').textContent=nf(o.files);$('#fo').textContent=nf(o.folders);$('#sz').textContent=size(o.gb*GB);$('#t').textContent=clock(o.sec);
+    if($('#bar'))$('#bar').style.width=pct()+'%';
+    if(n%9===0)$('#cf').textContent=paths[n/9%paths.length];
+  },100);
+});
+</script></body></html>

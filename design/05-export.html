@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D6 (Export). Covers AC-9.1, 9.2, 9.5, 9.6.
+     drive-notice, refused and own-folder follow the user's answer to Q1 (plan.md section 9, 2026-12-19).
+     Sample data only: nothing is read from or written to disk. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Export</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const box=(k,i,t)=>`<div class="box ${k}" role="alert">${ic(i)}<div class="path">${t}</div></div>`;
+const home='C:\\Users\\Sample', file='Folder Lookup 2026-12-19.csv';
+const LOC={refused:home+'\\Documents\\','own-folder':home+'\\AppData\\Roaming\\FolderLookup\\','drive-notice':home+'\\Documents\\'};
+page('05-export.html',(id,el)=>{
+  const search=id==='visible',ap=id==='approx',ref=id==='refused',own=id==='own-folder',loc=(LOC[id]||'D:\\Reports\\')+file;
+  let bg=search?{q:'mp4',min:'500',max:'20'}:ap?APPROX:{};
+  if(ref||own){ /* the scan started at a folder, not a drive, so the refusal rule applies */
+    const t=treeC().kids[0].kids[0];t.name=home;sum(t,'');bg={tree:t,open:[home],sel:home+'\\Videos'};
+  }
+  const r=resultsScreen(el,bg);
+  if(id==='done'){dialog(el,{title:'Export finished',body:`${box('good','ok',`<b>${nf(r.total)} rows saved.</b><br>${loc}`)}<p class="sub">Excel shows accents and other alphabets in this file correctly.</p>`,foot:'<button class="btn">Show in file manager</button><a class="btn main" href="03-results.html">Close</a>'});return}
+  if(id==='writing'){dialog(el,{title:'Exporting',body:`<p class="path">${loc}</p>${ruler(62)}<p class="sub">${nf(Math.round(r.total*.62))} of ${nf(r.total)} rows written</p>`,foot:'<a class="btn" href="#whole">Cancel export</a>'});return}
+  dialog(el,{title:'Export to CSV',body:`${id==='error'?box('bad-t','warn','<b>The file could not be written.</b><br>It may be open in another program. Close it there and try again, or choose another location.'):''}
+   ${ap?box('note','info','<b>These sizes are approximate.</b> The file marks every row as approximate. Run a full scan first if you need exact sizes.'):''}
+   <fieldset><legend class="h-part">Rows</legend><label class="opt"><input type="radio" name="w" ${search?'checked':''}><b>What I see</b><span class="sub small">${nf(r.rows)} rows, with your current search, sort and filter</span></label><label class="opt"><input type="radio" name="w" ${search?'':'checked'}><b>Whole scan</b><span class="sub small">${nf(r.total)} rows</span></label></fieldset>
+   <div><label class="h-part" for="loc">Save to</label><div class="pathrow"><input class="field ${ref?'bad':''}" id="loc" readonly value="${esc(loc)}" title="${esc(loc)}" ${ref?'aria-invalid="true"':''}><button class="btn">Change</button></div></div>
+   ${ref?box('bad-t','warn',`<b>You cannot save here.</b> This location is inside ${home}, which you scanned. Folder Lookup never writes into a scanned folder. Choose a location outside it.`):''}
+   ${id==='drive-notice'?box('note','info','<b>This is on the drive you scanned.</b> Saving here adds one new file to C:. Your existing files are not changed.'):''}
+   ${own?`<p class="sub">This is Folder Lookup's own folder, so saving here is allowed.</p>`:''}
+   <p class="sub small">Columns: name, type, full path, parent folder, size in bytes, allocated size, item count, modified date, approximate.</p>`,
+   foot:`<a class="btn" href="03-results.html">Cancel</a><button class="btn main" id="go" ${ref?'disabled':''}>${id==='drive-notice'?'Export to C:':id==='error'?'Try again':'Export'}</button>`});
+  $('#go',el).onclick=()=>{location.hash='done'};
+});
+</script></body></html>

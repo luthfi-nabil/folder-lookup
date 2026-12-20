@@ -1,0 +1,43 @@
+[package]
+name = "folder-lookup"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Read-only folder size lookup. Core in Rust, UI in Iced."
+publish = false
+
+[lib]
+name = "folder_lookup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "folder-lookup"
+path = "src/main.rs"
+
+[dependencies]
+# UI (Frontend Developer). The core never uses these.
+iced = { version = "0.14", features = ["tokio"] }
+# Native folder picker (AC-1.2); portable to macOS and Linux.
+rfd = "0.15"
+
+# Windows API calls for the core (Backend Developer). Used only inside `src/platform/windows.rs`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+] }
+
+# Local time offset on macOS and Linux (`localtime_r`). Used only inside `src/platform/`.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4

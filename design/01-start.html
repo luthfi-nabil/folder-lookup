@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D2 (Start). Covers AC-1.1 to 1.4, 4.1, 4.5, 4.6, 5.4, 5.5, 12.1.
+     The screen itself is startScreen() in mock.js, because the Messages screen reuses it.
+     Sample data only: nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Start</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const S1={
+  ready:{},
+  queue:{queue:['D:\\Projects','C:\\','E:\\'],mode:'performance'},
+  empty:{queue:[]},
+  'bad-path':{path:'D:\\Projects\\Archive 2019',err:E_GONE},
+  'no-read':{path:'D:\\Payroll',err:E_READ},
+  windows:{queue:[],path:'C:\\Windows',err:E_WIN},
+  unknown:{drives:['C:\\','D:\\','E:\\','F:\\','N:\\','G:\\'],queue:['G:\\'],mode:'performance'},
+  cloud:{cloud:true}
+};
+page('01-start.html',(id,el)=>startScreen(el,structuredClone(S1[id])));
+</script></body></html>

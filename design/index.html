@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- Folder Lookup mockups: start here. Links every screen and state, and shows the shared look (D1).
+     Sample data only: nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folder Lookup mockups</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const acs=s=>[...new Set(s.states.flatMap(x=>x[2].split(', ')))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true})).map(a=>'AC-'+a).join(', ');
+const draw=()=>{document.body.innerHTML=`<div class="ix"><h1>Folder Lookup mockups</h1>
+<p class="lead">Six screens to review before any code is written. Each state opens with a note above the window that says what it shows and which criteria it covers. Search, sorting, filters, pickers and most buttons respond. All data is invented.</p>${themeBtn()}
+<h2>Screens</h2>${SCREENS.map(s=>`<section class="scr"><h3><a href="${s.file}">${s.name}</a></h3><ul>${s.states.map(x=>`<li><a href="${s.file}#${x[0]}">${esc(x[1])}</a></li>`).join('')}</ul><p class="ac small">${s.task}: ${acs(s)}</p></section>`).join('')}
+<h2>Choices for you</h2><ol>
+<li><b>Light or dark?</b> Both are drawn; use the button above. Recommended: light only for v1, because no criterion asks for a theme setting.</li>
+<li><b>One flat list while searching?</b> With a search or size filter on, matches appear as one sorted list instead of a tree, so the largest match is at the top. Recommended. See <a href="03-results.html#search">search, sort and filter</a>.</li>
+<li><b>What does "What I see" export when nothing is filtered?</b> Here it exports the rows in the list, so a closed folder counts as one row. Recommended, because "Whole scan" covers everything. See <a href="05-export.html">export</a>.</li>
+<li><b>Two cancel buttons when a queue is running?</b> One skips to the next item, the other stops everything. Recommended. See <a href="02-progress.html#queue">second item in the queue</a>.</li></ol>
+<p>Your answers to Q1, Q2 and Q3 are already drawn: the <a href="05-export.html#drive-notice">notice when saving on a scanned drive</a>, the <a href="02-progress.html#normal">limit for each full scan</a>, and <a href="04-compare.html#one">which scans are saved</a>.</p>
+<h2>Shared look (D1)</h2><div class="sheet">
+<div class="r1">${[['chrome','Title bar'],['ground','Window'],['surface','Surface'],['sunken','Sunken'],['ink','Text'],['ink-2','Second text'],['accent','Actions'],['measure','Measured size'],['mark','Limit, growth']].map(([v,n])=>`<div class="sw"><i style="background:var(--${v})"></i>${n}</div>`).join('')}</div>
+<div><p class="h-screen">Screen title, Bahnschrift 24</p><p class="h-part">Section title, Bahnschrift 16</p><p>Body text, Segoe UI 14</p><p class="sub small">Helper text, Segoe UI 12.5</p><p class="num" style="font-size:22px">1,284.06 GB</p></div>
+<div class="r1"><button class="btn main">Main action</button><button class="btn">Action</button><button class="btn quiet">Quiet action</button><button class="btn" disabled>Not available</button><input class="field" value="Text field" aria-label="Sample field"><input class="field bad" value="Field with error" aria-label="Sample field with error"></div>
+<div class="r1"><span class="badge note">Quick scan - approximate</span><span class="badge warn">Partial: cancelled</span>${Object.keys(FLAG).map(tag).join('')}<span class="badge good">New</span><span class="badge bad-t">Removed</span><span class="badge plain">SSD</span></div>
+<div>${banner('info','info','Information banner')}${banner('note','info','Notice banner')}${banner('warn','warn','Partial result banner')}${banner('bad-t','plug','Alert banner, stays until dismissed')}</div>
+<div style="max-width:340px">${ruler(64)}<p class="sub small" style="margin-top:5px">The ruler shows every measured share: drive space, percent of parent and the normal mode limit. Approximate values use the paler fill.</p></div>
+</div></div>`;bindTheme(draw)};
+draw();
+</script></body></html>

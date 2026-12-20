@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D7 (Messages). Covers AC-2.1, 2.2, 8.3, 11.1, 11.2.
+     Sample data only: nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Messages</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const lost=(d,n,t)=>`<div class="banner bad-t" role="alert">${ic('plug')}<p><b>${d} (${n}) was disconnected at ${t} on 19 Dec 2026.</b> What was scanned is kept and marked partial. The scan moved on to the next item.</p><button class="btn dis">Dismiss</button></div>`;
+page('06-messages.html',(id,el)=>{
+  if(id==='admin'){
+    startScreen(el,{scan:'quick'});
+    dialog(el,{title:'Administrator access for the quick scan',body:`<p>With administrator access, Folder Lookup can read the drive's own file list instead of opening every folder. Windows will ask you to confirm.</p><ul><li>Folder Lookup still only reads. It does not change, move or delete anything.</li><li>The app restarts and scans <b>C:\\</b> straight away.</li><li>Without it the scan still runs, but it leaves out folders you cannot open.</li></ul>`,
+      foot:`<a class="btn quiet left" href="01-start.html">Cancel</a><a class="btn" href="03-results.html#approx-limited">Scan without</a><a class="btn main" href="#reopened">${ic('shield')}Continue as administrator</a>`});
+    return;
+  }
+  if(id==='reopened'){startScreen(el,{scan:'quick',banner:banner('info','info','<b>Access granted.</b> Starting the quick scan of C:\\.','<a class="btn" href="01-start.html">Cancel</a>')});return}
+  if(id==='missing'){
+    resultsScreen(el,{sel:'C:\\Users\\Sample\\Downloads\\printer-driver.zip',open:['C:\\','C:\\Users','C:\\Users\\Sample','C:\\Users\\Sample\\Downloads']});
+    dialog(el,{title:'This item is no longer there',body:`<p class="path"><b>C:\\Users\\Sample\\Downloads\\printer-driver.zip</b></p><p>It was moved, renamed or deleted after the scan on 19 Dec 2026 14:05. Scan again to update the list.</p>`,foot:'<a class="btn" href="02-progress.html">Scan again</a><a class="btn main" href="03-results.html">Close</a>'});
+    return;
+  }
+  const two=id==='two-disconnected',gone='Partial: disconnected',q=[['E:\\',gone],...(two?[['F:\\',gone]]:[]),['C:\\','Scanning now']];
+  el.innerHTML=shell(`${lost('E:','Archive','14:21')}${two?lost('F:','Travel stick','14:24'):''}
+   <div class="prog"><div class="main-col"><div><h2 class="h-screen">Scanning C:\\</h2><p class="sub">Full scan, performance mode, SSD. ${q.length} of ${q.length} in the queue</p></div><div><div class="count">88,214</div><p class="sub">files found</p></div>
+   <dl class="facts"><div><dt>Folders</dt><dd>9,870</dd></div><div><dt>Size so far</dt><dd>46.12 GB</dd></div><div><dt>Time</dt><dd>0:06</dd></div></dl><div class="ruler busy" role="progressbar" aria-label="Scanning"><i></i></div><div class="now"><p class="sub small">Current folder</p><p>C:\\Projects\\map-renderer</p></div><div class="actions"><a class="btn big" href="03-results.html#cancelled">Cancel scan</a></div></div>
+   <aside><h3 class="h-part">Scan order</h3><ol class="queue tall">${q.map((x,i)=>`<li><span class="n num">${i+1}</span><span class="grow">${x[0]}<br><span class="small sub">${x[1]}</span></span>${x[1]===gone?`<span style="color:var(--warn-ink)">${ic('plug')}</span>`:''}</li>`).join('')}</ol></aside></div>`);
+  $$('.dis',el).forEach(b=>b.onclick=()=>b.parentElement.remove());
+});
+</script></body></html>

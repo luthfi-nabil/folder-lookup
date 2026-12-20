@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task D4 (Results). Covers AC-1.4, 2.3 to 2.5, 3.5, 4.3a, 5.1 to 5.3, 5.5, 5.6, 6.1 to 6.4, 7.1 to 7.5, 8.1, 11.1.
+     The screen itself is resultsScreen() in mock.js, because Export and Messages reuse it.
+     Sample data only: nothing here reads the real file system. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Results</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+const full='<a class="btn main" href="02-progress.html#performance">Run full scan</a>', part=t=>`<span class="badge warn">Partial: ${t}</span>`;
+const up=['C:\\','C:\\Users','C:\\Users\\Sample'], docs='C:\\Users\\Sample\\Documents';
+const deepDirs=DEEP.map((_,i)=>docs+'\\'+DEEP.slice(0,i+1).join('\\')), deep=deepDirs[3]+'\\'+LONG;
+const S3={
+  exact:()=>({}),
+  approx:()=>({...APPROX,banner:banner('note','info','<b>These sizes are approximate.</b> A full scan gives exact sizes.',full)}),
+  'approx-limited':()=>({...APPROX,meta:'Quick scan with limited access, 19 Dec 2026 14:02, took 31 seconds',sel:'C:\\Users\\Sample\\Private notes',banner:banner('note','info','<b>These sizes are approximate and the result is incomplete.</b> Some folders could not be read. They are marked "No access".',full)}),
+  cancelled:()=>({tree:treeC({total:236114,k:.29}),badge:part('cancelled'),meta:'Full scan in normal mode, 19 Dec 2026 14:05, cancelled after 1 minute 28 seconds',banner:banner('warn','warn','<b>You cancelled this scan.</b> Folders that were not reached are missing, so totals are too low.','<a class="btn" href="02-progress.html">Scan again</a>')}),
+  limit:()=>({tree:treeC({total:500000,k:.64}),badge:part('normal mode limit'),meta:'Full scan in normal mode, 19 Dec 2026 14:05, stopped after 3 minutes 12 seconds',banner:banner('warn','warn','<b>Normal mode stopped at 500,000 files and folders.</b> Performance mode has no limit, but uses more of your computer while it runs.','<a class="btn main" href="02-progress.html#performance">Rescan in performance mode</a>')}),
+  memory:()=>({tree:treeN(),open:['N:\\Render output'],sel:'N:\\Render output\\Frames',badge:part('memory limit'),meta:'Full scan in performance mode, 19 Dec 2026 14:05, stopped after 19 minutes',banner:banner('warn','warn','<b>The scan stopped at its 4 GB memory limit.</b> What it found is kept. To see the rest, scan smaller folders one at a time.','<a class="btn" href="01-start.html">Choose folders</a>')}),
+  disconnected:()=>({tree:treeE(),open:['E:\\'],sel:'E:\\Raw footage',badge:part('disconnected'),meta:'Full scan in performance mode, 19 Dec 2026 14:05, stopped at 14:21',tabs:['E:\\ <span class="badge warn">Partial</span>','C:\\'],banner:banner('warn','plug','<b>E: was disconnected at 14:21.</b> Reconnect it and scan again to get the rest.','<a class="btn" href="02-progress.html">Scan E: again</a>')}),
+  flags:()=>({open:['C:\\','C:\\Projects',...up.slice(1)],sel:'C:\\Projects\\assets',dir:1}),
+  cloud:()=>({tree:treeC({cloud:true}),open:[...up,'C:\\Users\\Sample\\OneDrive'],sel:'C:\\Users\\Sample\\OneDrive\\Holiday album.zip',sort:'name',dir:1}),
+  long:()=>({open:[...up,docs,...deepDirs],sel:deep,tip:true}),
+  search:()=>({q:'mp4',min:'500',max:'20',sel:'C:\\Users\\Sample\\Videos\\Family trip 2025.mp4'}),
+  'filter-error':()=>({min:'5',max:'200',minU:'GB',maxU:'MB'}),
+  'no-match':()=>({q:'invoice 1998'}),
+  empty:()=>({tree:treeEmpty(),open:[],sel:'D:\\Projects\\New folder',meta:'Full scan in normal mode, 19 Dec 2026 14:05, took less than a second'})
+};
+page('03-results.html',(id,el)=>{
+  resultsScreen(el,S3[id]());
+  const g=$('.grid',el),r=$('.row[aria-selected=true]',g);
+  if(r&&id!=='long'&&r.offsetTop>g.clientHeight-40)g.scrollTop=r.offsetTop-g.clientHeight/2;
+});
+</script></body></html>
