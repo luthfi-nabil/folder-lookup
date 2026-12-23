@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- Folder Lookup mark, variation A1. Simplified drawing on a 16 px grid, for 16 and 32 px. Original coordinates written by the project's AI Designer, 2026-12-20 to 2026-12-23. See CLEARANCE.md. -->
+  <path id="folder" fill="#2891ad" d="M2 2h4l2 2h6a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM3 8v2h7v-2zM3 11v2h4v-2z"/>
+  <path id="bar" fill="#ffcf66" d="M3 5v2h10v-2z"/>
+</svg>

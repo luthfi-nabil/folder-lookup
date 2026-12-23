@@ -189,7 +189,9 @@ HOW TO RUN (portable .zip)
      Do not run the program from inside the zip.
   2. Double-click  folder-lookup.exe .
   3. Pick a folder and start the scan.
-Start it as a normal user. The program never asks for administrator rights.
+Start it as a normal user. The program never asks for administrator rights by itself. Windows asks for
+permission only if you press "Run as administrator", which can be offered when a drive does not report its
+health to a normal user.
 To remove it: close the program and delete the folder. To also remove its settings and history,
 delete  %APPDATA%\FolderLookup\ .
 

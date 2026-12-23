@@ -2,6 +2,7 @@
 //!
 //! * `theme`: colours, fonts and widget styles, light and dark (AC-12.3).
 //! * `start`: the start screen (F2).
+//! * `health`: drive health on the start screen and the administrator restart (F14).
 //! * `progress`: the progress screen (F3).
 //! * `results`: the results browser (F4); `filter_bar`: search and size filter (F5).
 //! * `dialogs`: the export dialog, the disconnected-drive alert and the "no longer there"
@@ -25,6 +26,7 @@ pub mod compare;
 pub mod demo;
 pub mod dialogs;
 pub mod filter_bar;
+pub mod health;
 pub mod progress;
 pub mod results;
 pub mod start;
@@ -38,17 +40,22 @@ use std::time::{Duration, Instant};
 use folder_lookup::core::contract::{
     CompareRequest, CompareResult, CoreError, DestinationCheck, DriveKind, ExportReport,
     ExportScope, HistoryService, ScanEvent, ScanHandle, ScanKind, ScanMode, ScanNotice,
-    ScanRequest, ScanResult, ScanService, VersionInfo, PROGRESS_INTERVAL,
+    ScanRequest, ScanResult, ScanService, StartScreenState, VersionInfo, PROGRESS_INTERVAL,
 };
 use folder_lookup::core::drives;
 use folder_lookup::core::export::CsvExport;
-use folder_lookup::core::fake::{FakeExport, FakeHistory, FakeScanConfig, FakeScanService};
+use folder_lookup::core::fake::{
+    FakeExport, FakeHealthService, FakeHistory, FakeScanConfig, FakeScanService,
+};
+use folder_lookup::core::health::health_service;
 use folder_lookup::core::history::HistoryStore;
 use folder_lookup::core::paths::{check_start_path, CheckedPath, PathPolicy};
 use folder_lookup::core::queue::RealScanService;
+use folder_lookup::core::restart_state;
 use folder_lookup::core::settings::{
     LoadStatus, SavedSizeFilter, Settings, ThemeChoice as SavedTheme,
 };
+use folder_lookup::platform;
 use iced::theme::Mode;
 use iced::widget::{button, column, container, row, text, Space};
 use iced::{system, time, Element, Length, Subscription, Task, Theme};
@@ -104,6 +111,8 @@ pub enum Message {
     CloseRequested,
     /// Short timer while a setting waits to be written.
     SaveTick,
+    /// The restart as administrator was accepted or did not happen.
+    Restarted(Result<(), CoreError>),
 }
 
 /// Everything the app remembers while it runs.
@@ -203,18 +212,35 @@ pub fn trace_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("FOLDER_LOOKUP_TRACE").is_some())
 }
 
-/// Starts the app.
-pub fn run() -> iced::Result {
+/// The window icon: logo A1, built into the program (AC-15.6, AC-15.9).
+fn window_icon() -> Option<iced::window::Icon> {
+    const PIXELS: &[u8] = include_bytes!("../../design/logo/export/window-64.rgba");
+    iced::window::icon::from_rgba(PIXELS.to_vec(), 64, 64).ok()
+}
+
+/// Starts the app. `restart` is the start screen carried over a restart as administrator.
+pub fn run(restart: Option<StartScreenState>) -> iced::Result {
     // The developer switch shows fake data and must not touch the user's settings.
     let demo_on = std::env::var_os("FOLDER_LOOKUP_DEMO").is_some();
-    let settings = if demo_on {
+    let mut settings = if demo_on {
         Settings::default()
     } else {
         load_settings()
     };
+    if let Some(state) = &restart {
+        settings.theme = state.theme;
+        settings.window_size = state.window_size.or(settings.window_size);
+    }
     let size = start_size(&settings);
     iced::application(
-        move || App::new(settings.clone(), demo_on),
+        move || {
+            let (mut app, task) = App::new(settings.clone(), demo_on);
+            let restored = match &restart {
+                Some(state) => app.restore_restart(state),
+                None => Task::none(),
+            };
+            (app, Task::batch([task, restored]))
+        },
         App::update,
         App::view,
     )
@@ -226,6 +252,7 @@ pub fn run() -> iced::Result {
         size,
         min_size: Some(MIN_WINDOW),
         exit_on_close_request: false,
+        icon: window_icon(),
         ..iced::window::Settings::default()
     })
     .centered()
@@ -246,7 +273,11 @@ impl App {
                         ..FakeScanConfig::default()
                     })),
                     Arc::new(FakeHistory),
-                    start::State::sample(),
+                    {
+                        let mut start = start::State::sample();
+                        start.connect_health(Arc::new(FakeHealthService::default()), true, false);
+                        start
+                    },
                 )
             } else {
                 let history: Arc<dyn HistoryService> = match HistoryStore::for_platform() {
@@ -255,6 +286,12 @@ impl App {
                 };
                 let mut start = start::State::new();
                 start.restore(settings.scan_mode, settings.last_start_path.as_deref());
+                let system = platform::current();
+                start.connect_health(
+                    Arc::new(health_service()),
+                    system.can_elevate(),
+                    system.is_elevated(),
+                );
                 (Arc::new(RealScanService::for_platform()), history, start)
             };
         let mut app = Self {
@@ -290,6 +327,18 @@ impl App {
             }));
         }
         (app, Task::batch(tasks))
+    }
+
+    /// Fills the start screen after a restart as administrator and finds the start points
+    /// this process cannot see (AC-14.20). Nothing is scanned.
+    fn restore_restart(&mut self, state: &StartScreenState) -> Task<Message> {
+        self.start
+            .restore_restart(state, restart_state::uses_other_account(state));
+        let starts = state.starts.clone();
+        // A dead network path can take a long time to answer: not on the UI thread (I5).
+        Task::perform(off_thread(move || unseen(starts)), |paths| {
+            Message::Start(start::Message::Unseen(paths.unwrap_or_default()))
+        })
     }
 
     /// True while the developer switch is on: fake data, and no settings are written.
@@ -460,8 +509,16 @@ impl App {
         if self.handle.is_some() || self.dialogs.is_busy() {
             subs.push(time::every(PROGRESS_INTERVAL).map(Message::Tick));
         }
+        if self.start.health_reading() {
+            subs.push(
+                time::every(PROGRESS_INTERVAL)
+                    .map(|_| Message::Start(start::Message::Health(health::Message::Poll))),
+            );
+        }
         if self.dialogs.is_open() {
             subs.push(iced::event::listen_with(escape_event));
+        } else if self.screen == Screen::Start && self.start.details_open() {
+            subs.push(iced::event::listen_with(close_details_event));
         }
         if self.screen == Screen::Results {
             subs.push(iced::event::listen_with(key_event));
@@ -497,6 +554,22 @@ impl App {
                 path,
                 policy,
             } => return start_check_task(token, path, policy),
+            // The demo never asks Windows for anything (review M6).
+            start::Action::Elevate(_) if self.is_demo() => {
+                self.start.restart_failed(&CoreError::InvalidInput(
+                    "The demo does not restart the app.".into(),
+                ));
+            }
+            start::Action::Elevate(mut state) => {
+                state.theme = self.theme_choice.into();
+                state.window_size = self.settings.window_size;
+                // The new process reads the settings file.
+                self.save_settings();
+                return Task::perform(
+                    off_thread(move || restart_state::restart_as_administrator(&state)),
+                    |r| Message::Restarted(unexpected_stop(r)),
+                );
+            }
         }
         Task::none()
     }
@@ -520,6 +593,14 @@ impl App {
                 }
             }
             Message::SaveTick => self.save_settings(),
+            Message::Restarted(result) => match result {
+                // The new program has started: this window closes (AC-14.20).
+                Ok(()) => {
+                    self.save_settings();
+                    return iced::exit();
+                }
+                Err(error) => self.start.restart_failed(&error),
+            },
             Message::CloseRequested => {
                 self.save_settings();
                 return iced::exit();
@@ -727,7 +808,10 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let t = self.tokens();
         let body: Element<'_, Message> = match self.screen {
-            Screen::Start => self.start.view(t).map(Message::Start),
+            Screen::Start => self
+                .start
+                .view(t, self.handle.is_some())
+                .map(Message::Start),
             Screen::Progress => self.progress.view(t, self.now).map(Message::Progress),
             Screen::Results => self.browser.view(t).map(Message::Results),
             Screen::Compare => self.compare.view(t).map(Message::Compare),
@@ -736,9 +820,11 @@ impl App {
         if let Some(alerts) = self.dialogs.alerts_view(t) {
             page = page.push(alerts.map(Message::Dialogs));
         }
-        let page = page.push(body);
-        self.dialogs
-            .overlay(t, page.into(), self.now, Message::Dialogs)
+        let mut page: Element<'_, Message> = page.push(body).into();
+        if self.screen == Screen::Start {
+            page = self.start.overlay(t, page, Message::Start);
+        }
+        self.dialogs.overlay(t, page, self.now, Message::Dialogs)
     }
 
     /// The dark bar on top: app name and the theme switch (AC-12.3).
@@ -760,6 +846,7 @@ impl App {
             });
         container(
             row![
+                mark(t),
                 text("Folder Lookup").font(theme::DISPLAY_BOLD).size(15),
                 Space::new().width(Length::Fill),
                 text("Theme").size(13),
@@ -773,6 +860,63 @@ impl App {
         .style(theme::area(t, Fill::Chrome))
         .into()
     }
+}
+
+/// The logo in the header: the 20 px drawing of `design\logo\logo-small-20.svg`, made of its
+/// rectangles so that no picture support is needed. The header is dark in both themes, so the
+/// dark-background colours of the logo are used.
+fn mark<'a>(t: Tokens) -> Element<'a, Message> {
+    const FOLDER: iced::Color = iced::Color::from_rgb8(0x28, 0x91, 0xad);
+    const BAR: iced::Color = iced::Color::from_rgb8(0xff, 0xcf, 0x66);
+    let block = |w: u32, h: u32, color: iced::Color| {
+        container(Space::new())
+            .width(w)
+            .height(h)
+            .style(theme::rule(color))
+    };
+    // A strip of the folder body (x 1 to 19) with a shape from x 3 and the rest after it.
+    let cut = move |w: u32, color: iced::Color| {
+        row![
+            block(2, 2, FOLDER),
+            block(w, 2, color),
+            block(16 - w, 2, FOLDER)
+        ]
+    };
+    container(column![
+        row![Space::new().width(1), block(7, 2, FOLDER)],
+        row![Space::new().width(1), block(18, 2, FOLDER)],
+        row![Space::new().width(1), cut(14, BAR)],
+        row![Space::new().width(1), block(18, 2, FOLDER)],
+        row![Space::new().width(1), cut(10, t.chrome)],
+        row![Space::new().width(1), block(18, 2, FOLDER)],
+        row![Space::new().width(1), cut(5, t.chrome)],
+        row![Space::new().width(1), block(18, 2, FOLDER)],
+    ])
+    .width(20)
+    .height(20)
+    .padding(iced::Padding {
+        top: 2.0,
+        ..iced::Padding::ZERO
+    })
+    .into()
+}
+
+/// The start points that cannot be read by this process. Only metadata is asked for.
+fn unseen(starts: Vec<PathBuf>) -> Vec<PathBuf> {
+    starts
+        .into_iter()
+        .filter(|p| std::fs::metadata(p).is_err())
+        .collect()
+}
+
+/// Closes the health details with Escape.
+fn close_details_event(
+    event: iced::Event,
+    status: iced::event::Status,
+    window: iced::window::Id,
+) -> Option<Message> {
+    escape_event(event, status, window)
+        .map(|_| Message::Start(start::Message::Health(health::Message::Close)))
 }
 
 /// Maps key presses that no text box used to list navigation.
@@ -1061,21 +1205,40 @@ mod tests {
         assert_eq!(app.settings.window_size, Some((1280, 801)));
     }
 
+    /// A demo to mark an app with. FOLDER_LOOKUP_DEMO is not set in the test run; the lock keeps
+    /// two tests from changing it at once.
+    fn some_demo() -> Option<demo::Demo> {
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _held = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::env::set_var("FOLDER_LOOKUP_DEMO", "entries=10");
+        let demo = demo::from_env();
+        std::env::remove_var("FOLDER_LOOKUP_DEMO");
+        demo
+    }
+
     #[test]
     fn the_developer_switch_does_not_touch_settings() {
         // Nothing is written in the demo, and no setting is noted.
         let (mut app, _) = App::new(Settings::default(), true);
-        app.demo = demo::from_env().or_else(|| {
-            // FOLDER_LOOKUP_DEMO is not set in the test run: mark the demo by hand.
-            std::env::set_var("FOLDER_LOOKUP_DEMO", "entries=10");
-            let d = demo::from_env();
-            std::env::remove_var("FOLDER_LOOKUP_DEMO");
-            d
-        });
+        app.demo = some_demo();
         assert!(app.is_demo());
         let _ = app.update(Message::SetTheme(ThemeChoice::Dark));
         assert!(!app.settings_dirty);
         assert_eq!(app.settings, Settings::default());
+    }
+
+    #[test]
+    fn the_demo_never_asks_for_a_restart() {
+        // Review M6: the refusal is immediate, so the button is not left waiting.
+        let (mut app, _) = App::new(Settings::default(), true);
+        app.demo = some_demo();
+        app.screen = Screen::Start;
+        let _ = app.update(Message::Start(start::Message::Health(
+            health::Message::Elevate,
+        )));
+        assert_eq!(app.start.restart(), health::Restart::Failed);
     }
 
     #[test]
@@ -1201,6 +1364,15 @@ mod tests {
         app.drain_events();
         assert_eq!(app.screen, Screen::Start);
         assert_eq!(app.browser.memory_bytes(), 0);
+    }
+
+    #[test]
+    fn the_window_icon_and_unseen_start_points() {
+        // AC-15.6, 15.9: the icon is built into the program.
+        assert!(window_icon().is_some());
+        // AC-14.20: only start points that cannot be read are reported.
+        let gone = std::env::temp_dir().join("folder-lookup-unseen-9b2d");
+        assert_eq!(unseen(vec![std::env::temp_dir(), gone.clone()]), vec![gone]);
     }
 
     #[test]

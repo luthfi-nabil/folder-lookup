@@ -9,7 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use folder_lookup::core::contract::{
-    CoreError, DriveInfo, DriveKind, ScanKind, ScanMode, ScanOptions, ScanRequest,
+    CoreError, DriveInfo, DriveKind, HealthService, ScanKind, ScanMode, ScanOptions, ScanRequest,
+    StartScreenState,
 };
 use folder_lookup::core::drives;
 use folder_lookup::core::paths::{CheckedPath, PathPolicy};
@@ -21,6 +22,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length};
 
+use super::health::{self, Restart};
 use super::theme::{self, Btn, Fill, Tokens, Tone};
 use super::{capacity, kind_label};
 
@@ -45,6 +47,10 @@ pub enum Message {
     DrivesListed(Result<Vec<DriveInfo>, CoreError>),
     /// A path check ended. The number says which check it answers; an older one is dropped.
     Checked(u64, Result<CheckedPath, CoreError>),
+    /// Drive health: readings, details view and the administrator button.
+    Health(health::Message),
+    /// Start points that this process cannot see, after a restart (AC-14.20).
+    Unseen(Vec<PathBuf>),
 }
 
 /// What the app should do after a start screen message.
@@ -59,6 +65,8 @@ pub enum Action {
         path: PathBuf,
         policy: PathPolicy,
     },
+    /// Restart as administrator with this start screen. The app fills in theme and window.
+    Elevate(StartScreenState),
 }
 
 /// A path check that was sent and has not answered yet.
@@ -85,6 +93,11 @@ pub struct State {
     drives_loading: bool,
     checking: Option<Checking>,
     next_check: u64,
+    health: health::State,
+    /// Start points this process cannot see; they stay listed with a message (AC-14.20).
+    unseen: Vec<PathBuf>,
+    /// A message above the screen, after a restart under another account.
+    notice: Option<String>,
 }
 
 impl State {
@@ -115,6 +128,9 @@ impl State {
             drives_loading: false,
             checking: None,
             next_check: 0,
+            health: health::State::default(),
+            unseen: Vec::new(),
+            notice: None,
         }
     }
 
@@ -131,6 +147,49 @@ impl State {
         if let Some(path) = last_path {
             self.input = path.display().to_string();
         }
+    }
+
+    /// Gives the screen its health reader; the drives are read as soon as they are listed.
+    pub fn connect_health(
+        &mut self,
+        service: std::sync::Arc<dyn HealthService>,
+        can_elevate: bool,
+        elevated: bool,
+    ) {
+        self.health.connect(service, can_elevate, elevated);
+        self.health.read(&self.drives);
+    }
+
+    #[cfg(test)]
+    pub fn restart(&self) -> Restart {
+        self.health.restart()
+    }
+
+    pub fn health_reading(&self) -> bool {
+        self.health.is_reading()
+    }
+
+    pub fn details_open(&self) -> bool {
+        self.health.details_open()
+    }
+
+    /// Puts back the screen that was carried over a restart as administrator (AC-14.20).
+    /// It only fills the screen: no scan starts.
+    pub fn restore_restart(&mut self, state: &StartScreenState, other_account: bool) {
+        self.queue = state.starts.clone();
+        self.input = state.typed_path.clone();
+        self.kind = state.kind;
+        self.mode = state.mode;
+        self.include_cloud = state.include_cloud;
+        self.notice = other_account.then(|| {
+            "You signed in with another account. It has its own settings and scan history."
+                .to_string()
+        });
+    }
+
+    /// The restart did not happen; the screen stays as it is (AC-14.19).
+    pub fn restart_failed(&mut self, error: &CoreError) {
+        self.health.restart_failed(error);
     }
 
     pub fn mode(&self) -> ScanMode {
@@ -197,6 +256,12 @@ impl State {
         }
     }
 
+    /// A scan needs a folder or drive, and no Windows prompt open: accepting it closes this
+    /// window, which would lose the scan (review M2).
+    fn can_start(&self) -> bool {
+        !self.queue.is_empty() && self.health.restart() != Restart::Waiting
+    }
+
     pub fn update(&mut self, message: Message) -> Action {
         match message {
             Message::ToggleDrive(root) => {
@@ -227,6 +292,7 @@ impl State {
                     Ok(list) => {
                         self.drives = list;
                         self.drives_error = None;
+                        self.health.read(&self.drives);
                     }
                     Err(e) => {
                         self.drives = Vec::new();
@@ -235,6 +301,20 @@ impl State {
                 }
             }
             Message::Checked(token, result) => self.finish_check(token, result),
+            Message::Unseen(paths) => self.unseen = paths,
+            Message::Health(message) => match message {
+                health::Message::Poll => self.health.poll(),
+                health::Message::Refresh => self.health.read(&self.drives),
+                health::Message::Open(root) => self.health.open(root),
+                health::Message::Close => self.health.close(),
+                health::Message::Elevate => {
+                    // One prompt at a time.
+                    if self.health.restart() != Restart::Waiting {
+                        self.health.set_restart(Restart::Waiting);
+                        return Action::Elevate(self.restart_state());
+                    }
+                }
+            },
             Message::Browse => return Action::PickFolder,
             Message::Remove(at) => {
                 if at < self.queue.len() {
@@ -245,7 +325,7 @@ impl State {
             Message::SetMode(mode) => self.mode = mode,
             Message::IncludeCloud(on) => self.include_cloud = on,
             Message::StartScan => {
-                if self.queue.is_empty() {
+                if !self.can_start() {
                     return Action::None;
                 }
                 let platform = platform::current();
@@ -262,13 +342,27 @@ impl State {
         Action::None
     }
 
+    fn restart_state(&self) -> StartScreenState {
+        StartScreenState {
+            starts: self.queue.clone(),
+            typed_path: self.input.clone(),
+            kind: self.kind,
+            mode: self.mode,
+            include_cloud: self.include_cloud,
+            theme: Default::default(),
+            window_size: None,
+            previous_data_dir: None,
+        }
+    }
+
     /// Kind of drive that holds `path` (AC-4.1).
     fn kind_of(&self, path: &Path) -> DriveKind {
         drives::kind_of_path(path, &self.drives)
     }
 
-    pub fn view(&self, t: Tokens) -> Element<'_, Message> {
-        let left = scrollable(self.pick_column(t)).width(Length::Fill);
+    /// `scanning` turns the administrator button off (AC-14.15).
+    pub fn view(&self, t: Tokens, scanning: bool) -> Element<'_, Message> {
+        let left = scrollable(self.pick_column(t, scanning)).width(Length::Fill);
         let right = container(self.plan_column(t))
             .width(348)
             .height(Length::Fill)
@@ -290,10 +384,21 @@ impl State {
         .into()
     }
 
+    /// The health details view over the whole window, when one is open.
+    pub fn overlay<'a, M: 'a>(
+        &'a self,
+        t: Tokens,
+        base: Element<'a, M>,
+        wrap: impl Fn(Message) -> M + 'a,
+    ) -> Element<'a, M> {
+        self.health
+            .overlay(t, base, &self.drives, move |m| wrap(Message::Health(m)))
+    }
+
     // ----- left column: drives and folder -----
 
-    fn pick_column(&self, t: Tokens) -> Element<'_, Message> {
-        let mut cards = column![].spacing(10);
+    fn pick_column(&self, t: Tokens, scanning: bool) -> Element<'_, Message> {
+        let mut cards = column![self.health.heading(t).map(Message::Health)].spacing(10);
         for line in self.drives.chunks(3) {
             let mut r = row![].spacing(10);
             for drive in line {
@@ -317,6 +422,10 @@ impl State {
                 .size(14)
                 .color(t.ink_2),
             );
+        }
+
+        if let Some(offer) = self.health.offer(t, &self.drives, scanning) {
+            cards = cards.push(offer.map(Message::Health));
         }
 
         let bad = self.error.is_some();
@@ -364,20 +473,32 @@ impl State {
             );
         }
 
+        let mut top = column![].spacing(20);
+        if let Some(notice) = &self.notice {
+            top = top.push(
+                container(text(notice.as_str()).size(13.5))
+                    .padding([9, 12])
+                    .width(Length::Fill)
+                    .style(theme::toned(t, Tone::Note, 4.0)),
+            );
+        }
+
         container(
-            column![
+            top.push(
                 column![
+                    column![
                     text("What do you want to measure?")
                         .font(theme::DISPLAY_BOLD)
                         .size(24),
                     text("Folder Lookup only reads. It never changes, moves or opens your files.")
                         .color(t.ink_2),
                 ]
-                .spacing(4),
-                cards,
-                folder,
-            ]
-            .spacing(20),
+                    .spacing(4),
+                    cards,
+                    folder,
+                ]
+                .spacing(20),
+            ),
         )
         .padding([22, 24])
         .width(Length::Fill)
@@ -425,12 +546,40 @@ impl State {
                 .size(12.5)
                 .color(t.ink_2),
         ];
-        button(column![top, ruler, foot].spacing(11))
-            .padding([14, 13])
-            .width(Length::FillPortion(1))
-            .style(theme::drive_card_style(t, position.is_some()))
-            .on_press(Message::ToggleDrive(drive.root.clone()))
-            .into()
+        // The remaining life sits directly under the size, only when the wear is known.
+        let mut size = column![foot].spacing(2);
+        if let Some(life) = self.health.life_line(drive) {
+            size = size.push(text(life).size(12.5));
+        }
+        // Two separate controls: the upper part selects the drive, "Health details" below it
+        // opens the reading. Neither is inside the other.
+        let selected = position.is_some();
+        let select = button(column![top, ruler, size].spacing(11))
+            .padding([12, 13])
+            .width(Length::Fill)
+            .style(theme::card_select_style(t))
+            .on_press(Message::ToggleDrive(drive.root.clone()));
+        let line = container(Space::new())
+            .width(Length::Fill)
+            .height(1)
+            .style(theme::rule(t.line));
+        let health = self
+            .health
+            .card_part(t, drive, &self.drives)
+            .map(Message::Health);
+        container(column![
+            select,
+            container(column![line, health].spacing(8)).padding(iced::Padding {
+                top: 0.0,
+                right: 13.0,
+                bottom: 10.0,
+                left: 13.0,
+            }),
+        ])
+        .padding(2)
+        .width(Length::FillPortion(1))
+        .style(theme::drive_card_frame(t, selected))
+        .into()
     }
 
     // ----- right column: queue, options and the start button -----
@@ -472,6 +621,16 @@ impl State {
                         ..container::Style::default()
                     }),
                 );
+                if self.unseen.contains(path) {
+                    list = list.push(
+                        text(
+                            "\u{26A0} This window cannot see it with administrator rights, so it \
+                             cannot be scanned here.",
+                        )
+                        .size(12.5)
+                        .color(t.tone(Tone::Bad).ink),
+                    );
+                }
             }
             list.into()
         };
@@ -548,7 +707,7 @@ impl State {
         .padding([11, 13])
         .width(Length::Fill)
         .style(theme::button_style(t, Btn::Main))
-        .on_press_maybe((!self.queue.is_empty()).then_some(Message::StartScan));
+        .on_press_maybe(self.can_start().then_some(Message::StartScan));
 
         column![
             scrollable(container(body).padding([22, 20])).height(Length::Fill),
@@ -849,6 +1008,62 @@ mod tests {
         answer(&mut s, picked);
         assert_eq!(s.queue.len(), 1, "a picked folder still joins the queue");
         assert_eq!(s.input, "D:\\Newer", "the text being typed is left alone");
+    }
+
+    #[test]
+    fn health_details_and_selecting_a_drive_are_separate() {
+        // AC-14.2: opening the reading does not select the drive.
+        let mut s = State::sample();
+        let root = PathBuf::from("C:\\");
+        s.update(Message::Health(health::Message::Open(root.clone())));
+        assert!(s.details_open() && s.queue.is_empty());
+        s.update(Message::Health(health::Message::Close));
+        s.update(Message::ToggleDrive(root));
+        assert!(!s.details_open() && s.queue.len() == 1);
+    }
+
+    #[test]
+    fn the_start_screen_survives_the_restart_and_starts_nothing() {
+        // AC-14.16, 14.20: what goes out as arguments comes back the same.
+        let mut s = State::sample();
+        s.update(Message::ToggleDrive(PathBuf::from("E:\\")));
+        s.update(Message::ToggleDrive(PathBuf::from("C:\\")));
+        s.update(Message::PathInput("D:\\Half typed".into()));
+        s.update(Message::SetKind(ScanKind::Quick));
+        s.update(Message::SetMode(ScanMode::Performance));
+        s.update(Message::IncludeCloud(true));
+        let Action::Elevate(state) = s.update(Message::Health(health::Message::Elevate)) else {
+            panic!("expected a restart request");
+        };
+        // A second press while Windows asks does nothing.
+        assert!(matches!(
+            s.update(Message::Health(health::Message::Elevate)),
+            Action::None
+        ));
+        let mut next = State::sample();
+        next.restore_restart(&state, false);
+        assert_eq!(next.queue, s.queue);
+        assert_eq!(next.input, "D:\\Half typed");
+        assert_eq!(
+            (next.kind, next.mode),
+            (ScanKind::Quick, ScanMode::Performance)
+        );
+        assert!(next.include_cloud && next.notice.is_none());
+        next.restore_restart(&state, true);
+        assert!(next.notice.is_some());
+
+        // No scan can start while Windows asks (review M2).
+        assert!(!s.can_start());
+        assert!(matches!(s.update(Message::StartScan), Action::None));
+
+        // Declined: same screen, and the button can be pressed again (AC-14.19).
+        s.restart_failed(&CoreError::ElevationDeclined);
+        assert_eq!(s.queue.len(), 2);
+        assert!(s.can_start());
+        assert!(matches!(
+            s.update(Message::Health(health::Message::Elevate)),
+            Action::Elevate(_)
+        ));
     }
 
     #[test]

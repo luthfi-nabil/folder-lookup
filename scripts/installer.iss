@@ -1,7 +1,7 @@
 ; Folder Lookup - Inno Setup 6 script (task B14).
 ; Built by scripts\package.ps1, which passes these on the ISCC command line:
-;   /DAppVersion=0.1.0  /DSourceDir=<folder with folder-lookup.exe, README.txt, THIRD-PARTY-LICENSES.txt>
-;   /DOutputDir=<app\dist>  /DOutputBaseName=FolderLookup-0.1.0-x64-setup
+;   /DAppVersion=0.1.1  /DSourceDir=<folder with folder-lookup.exe, README.txt, THIRD-PARTY-LICENSES.txt>
+;   /DOutputDir=<app\dist>  /DOutputBaseName=FolderLookup-0.1.1-x64-setup
 ; Plan assumption A4: per-user install, no administrator rights, unsigned (SmartScreen may warn).
 
 #ifndef AppVersion
@@ -40,6 +40,9 @@ OutputBaseFilename={#OutputBaseName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; The setup program's own icon. The path is relative to this script. Shortcuts and the installed-apps
+; list use the icon inside folder-lookup.exe (put there by build.rs).
+SetupIconFile=..\design\logo\export\folder-lookup.ico
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 ; Not signed: Windows SmartScreen may warn on first run (see README.txt).

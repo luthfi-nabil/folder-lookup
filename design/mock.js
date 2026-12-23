@@ -26,11 +26,12 @@ const P={
  ok:'M3 8.500l3.500 3.500L13 4.500',
  x:'M4 4l8 8 M12 4l-8 8',
  right:'M6 4l4 4-4 4', down:'M4 6l4 4 4-4', up:'M4 10l4-4 4 4',
+ clock:'M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z M8 4.500v4l2.500 1.500', dash:'M4 8h8',
  plug:'M5.500 2v3 M10.500 2v3 M3.500 5h9v3a4.500 4.500 0 0 1-9 0z M8 12.500v2'
 };
 const ic=(n,s=16)=>`<svg width="${s}" height="${s}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
-/* App mark: a folder whose lower edge is a ruler */
-const MARK='<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 4h6.500l2 2H19v11H1z" fill="#e9a91c"/><path d="M4 17v-5M7 17v-3M10 17v-5M13 17v-3M16 17v-5" stroke="#0c3b49" stroke-width="1.400"/></svg>';
+/* App mark: logo A1, the 20 px drawing from logo/logo-small-20.svg. The title bar is dark in both themes, so the colours stay the same. */
+const MARK='<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path fill="#2891ad" d="M2 2h5l2 2h9a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM3 10v2h10v-2zM3 14v2h5v-2z"/><path fill="#ffcf66" d="M3 6h14v2H3z"/></svg>';
 
 function shell(inner){
   const c=d=>`<span><svg width="10" height="10" fill="none" stroke="currentColor"><path d="${d}"/></svg></span>`;
@@ -46,14 +47,16 @@ function dialog(root,{title,body,foot}){
 /* ---------- Screens, states and the criteria they cover ---------- */
 const SCREENS=[
  {file:'01-start.html',task:'D2',name:'Start',states:[
-  ['ready','Ready to scan','1.1, 1.2, 4.1, 4.3b, 4.6, 12.1','First view. The last path and scan mode come back from the previous run. Click drives to add or remove them.'],
+  ['ready','Ready to scan','1.1, 1.2, 4.1, 4.3b, 4.6, 12.1, 14.1, 14.14','First view. The last path and scan mode come back from the previous run. Click drives to add or remove them. Each card now also shows drive health. The administrator offer appears because F: may report more with it.'],
   ['queue','Several items queued','1.2, 1.4, 4.1, 4.5','Scans run in the order shown. The number on a card is its place in that order.'],
   ['empty','Nothing selected','1.1, 1.2','The start button stays off until something is in the list.'],
   ['bad-path','Path not found','1.3','The message sits under the path box and nothing is added.'],
   ['no-read','Path cannot be read','1.3','Same place as the missing path message, different reason.'],
   ['windows','Windows folder chosen','5.4','No scan starts. The message appears for the Windows folder and anything inside it.'],
   ['unknown','Drive type unknown','4.1','Windows could not say whether G: is an SSD or a hard disk, so it is scanned like a hard disk.'],
-  ['cloud','Cloud folders included','5.5','Files stay online. Only their names and sizes are read.']]},
+  ['cloud','Cloud folders included','5.5','Files stay online. Only their names and sizes are read.'],
+  ['checking','Drive health being read','14.1, 14.6','Right after the app opens. Everything on the screen already works, and a scan can start. All other health states are on the Health screen.'],
+  ['folder','Folder in the list, no health','14.1','Health is shown on drive cards only. Folders in the scan order show none.']]},
  {file:'02-progress.html',task:'D3',name:'Progress',states:[
   ['normal','Scanning, normal mode','3.4, 4.3a, 4.3b','The ruler shows how close this scan is to the normal mode limit. Each queued item starts again at zero. It is not a completion bar, because the total is unknown.'],
   ['performance','Scanning, performance mode','3.4','No limit, so no ruler. The moving bar only says that work is going on.'],
@@ -97,7 +100,30 @@ const SCREENS=[
   ['reopened','Reopened with access','2.2','Windows only. Same start screen, same path, and the scan starts by itself.'],
   ['disconnected','Drive disconnected','11.1, 11.2','Stays on every screen until dismissed, and does not block the next scan.'],
   ['two-disconnected','Two drives disconnected','11.2','Alerts stack, and each one is dismissed separately.'],
-  ['missing','Item no longer there','8.3','Shown when "Show in file manager" finds that the path is gone.']]}
+  ['missing','Item no longer there','8.3','Shown when "Show in file manager" finds that the path is gone.']]},
+ {file:'07-health.html',task:'H2',name:'Health',states:[
+  ['good','Good','14.1, 14.2, 14.12','Details of an NVMe SSD. Opened with "Health details" on the card.'],
+  ['caution','Caution','14.2, 14.4, 14.12','Details of a hard disk. The reason names every rule that matched, and a backup is advised.'],
+  ['failing','Failing','14.2, 14.4, 14.12','The strongest verdict. The app advises a backup and offers no repair.'],
+  ['checking','Checking','14.1, 14.6','Health is read in the background. The network drive is never asked, so it has its answer at once. A scan can start.'],
+  ['partial','Good, some values missing','14.3, 14.4','The drive gave a health report but not every value. Missing values say "Not available", never 0.'],
+  ['no-verdict','Values but no verdict','14.3, 14.4','A temperature alone is not a health report, so the verdict stays "Not available" and the value is still shown.'],
+  ['several','Volume on several disks','14.10','Each disk is listed. The volume takes the worst verdict.'],
+  ['several-gap','Several disks, one without a verdict','14.10','One disk is good and the other gave no answer, so the card says so and does not show "Good".'],
+  ['shared','Two drive letters on one disk','14.10','D: and P: show the same reading. The disk is asked once.'],
+  ['asleep','Disk asleep','14.1, 14.6','Only if task H1 shows that sleep can be detected without waking the disk. The first reading skips it. "Refresh health" reads it and may start it up.'],
+  ['reasons','Not available: the reasons','14.1, 14.5, 14.7, 14.8','Each card gives its reason. "Access refused" is on "Administrator, still nothing", because without administrator rights a refusal shows as "needs administrator".'],
+  ['reason-details','Not available: details','14.3, 14.5, 14.7','The details view when the drive reported nothing.'],
+  ['other-system','macOS and Linux','14.13, 14.14','Health is not supported there yet. No refresh and no administrator button.'],
+  ['admin','Run as administrator offered','14.8, 14.14, 14.15','Shown only when the app has no administrator rights and at least one drive says "needs administrator".'],
+  ['admin-details','Needs administrator: details','14.8, 14.14','The details view explains the reason. The button itself is on the start screen only.'],
+  ['admin-busy','Button off during a scan','14.15','A restart would lose the running scan, so the button is off and says why.'],
+  ['admin-waiting','Windows is asking','14.16','While the Windows permission prompt is open. The prompt belongs to Windows and is not drawn here.'],
+  ['declined','Permission declined','14.19','Same screen and same scan order. The button stays available.'],
+  ['restart-failed','Restart failed','14.19','Permission was given but the new window did not open. The current window stays.'],
+  ['elevated','After the restart','14.14, 14.18, 14.20','No button. The scan order is kept and no scan starts by itself. E: now gives values. N: stays listed with a message, because this session cannot see it.'],
+  ['elevated-nothing','Administrator, still nothing','14.5, 14.18','E: and F: still report nothing. The app does not ask for administrator rights again.'],
+  ['elevated-account','Another administrator account','14.20','If someone signed in to the prompt with a different account, that account has its own settings and history.']]}
 ];
 
 function setTheme(t){document.documentElement.dataset.theme=t;try{localStorage.flTheme=t}catch{}}
@@ -128,25 +154,93 @@ function page(file,render){
 /* ---------- Start screen ---------- */
 const DRIVES={
  'C:\\':['System','SSD','NTFS',476*GB,138*GB],'D:\\':['Work','SSD','NTFS',1863*GB,604*GB],'E:\\':['Archive','HDD','NTFS',3726*GB,1210*GB],
- 'F:\\':['Travel stick','Removable','exFAT',119*GB,88*GB],'N:\\':['Studio share','Network','SMB',7452*GB,2980*GB],'G:\\':['Docked drive','Unknown','NTFS',931*GB,410*GB]};
-const drv=p=>DRIVES[p.slice(0,3).toUpperCase()];
+ 'F:\\':['Travel stick','Removable','exFAT',119*GB,88*GB],'N:\\':['Studio share','Network','SMB',7452*GB,2980*GB],'G:\\':['Docked drive','Unknown','NTFS',931*GB,410*GB],
+ 'P:\\':['Photos','SSD','NTFS',931*GB,233*GB],'V:\\':['Virtual disk','Virtual','NTFS',64*GB,41*GB],'H:\\':['Old backup','HDD','NTFS',931*GB,122*GB],'K:\\':['Spare disk','HDD','NTFS',1863*GB,870*GB],
+ 'S:\\':['Camera card','Removable','exFAT',59*GB,12*GB],'R:\\':['Pulled drive','Removable','NTFS',238*GB,90*GB],'O:\\':['Online files','Cloud','FAT32',200*GB,64*GB],
+ '/':['System','SSD','APFS',460*GB,122*GB],'/Volumes/Archive':['Archive','HDD','APFS',1863*GB,640*GB]};
+const drv=p=>DRIVES[p]||DRIVES[p.slice(0,3).toUpperCase()];
+const short=p=>/^.:\\$/.test(p)?p.slice(0,2):p;
+/* ---------- Drive health (F14, task H2) ----------
+   One reading: v verdict, line = second line on the card, why = reason in the details view, rows = values.
+   A value is text; NA is "the drive does not report it" and NONE is "does not apply to this kind of drive". */
+const NA={t:'Not available'},NONE={t:'Does not apply'};
+const VERDICT={Good:['good','ok'],Caution:['note','warn'],Failing:['bad-t','x'],'Checking...':['plain','clock'],'Not available':['plain','dash']};
+const verdict=v=>`<span class="badge ${VERDICT[v][0]}">${ic(VERDICT[v][1],12)}${v}</span>`;
+const nvme=(smart,temp,hours,wear,spare,media)=>[['SMART status',smart],['Temperature',temp],['Power-on hours',hours],['SSD wear',wear],['Reallocated sectors',NONE],['Spare capacity',spare],['Media errors',media]];
+const sata=(smart,temp,hours,wear,re,pend,unc)=>[['SMART status',smart],['Temperature',temp],['Power-on hours',hours],['SSD wear',wear],['Reallocated sectors',re],['Pending sectors',pend],['Uncorrectable sectors',unc]];
+const EMPTY=['SMART status','Temperature','Power-on hours','SSD wear','Reallocated sectors'].map(n=>[n,NA]);
+const none=(line,why,x={})=>({v:'Not available',line,why,rows:EMPTY,...x});
+const READ='19 Dec 2026, 14:02';
+const HL={
+ good:{v:'Good',line:'No problems reported',why:'The drive sent a health report with no warnings.',rows:nvme('No warnings','41 °C','6,214','7% used','100% (warns below 10%)','0')},
+ good2:{v:'Good',line:'No problems reported',why:'The drive sent a health report with no warnings.',rows:nvme('No warnings','38 °C','2,940','3% used','100% (warns below 10%)','0')},
+ goodHdd:{v:'Good',line:'No problems reported',why:'The drive predicts no failure, and no sector counts are above 0.',rows:sata('No failure predicted','34 °C','18,402',NONE,'0','0','0')},
+ caution:{v:'Caution',line:'12 reallocated, 3 pending sectors',why:'Reallocated sectors are above 0 (12). Pending sectors are above 0 (3).',rows:sata('No failure predicted','39 °C','41,876',NONE,'12','3','0'),mark:['Reallocated sectors','Pending sectors']},
+ failing:{v:'Failing',line:'Back up this drive now',why:'The drive warns that its spare capacity is low and that its reliability is reduced. Wear is 90% or more (104%). Media errors are above 0 (27).',rows:nvme('Warning: low spare, reduced reliability','52 °C','37,518','104% used','4% (warns below 10%)','27'),mark:['SMART status','SSD wear','Spare capacity','Media errors']},
+ checking:{v:'Checking...',line:'Reading drive health'},
+ partial:{v:'Good',line:'Some values not available',why:'The drive predicts no failure. It does not report every value.',rows:sata('No failure predicted','36 °C',NA,NA,'0',NA,NA)},
+ tempOnly:none('Temperature only, 33 °C','The drive reports its temperature but sent no health report, so there is no verdict.',{rows:sata(NA,'33 °C',NA,NA,NA,NA,NA)}),
+ asleep:none('Asleep. Press Refresh health.','The disk is asleep, so it was not read. "Refresh health" reads it and may start it up.',{unread:1}),
+ admin:none('Needs administrator','This drive may report more with administrator rights. You can choose "Run as administrator" on the start screen.'),
+ unsupported:none('Not supported by this drive or its USB adapter','This drive, or the USB adapter it is connected through, does not pass on health data.'),
+ refused:none('Access refused','Windows refused the request, also with administrator rights.'),
+ silent:none('The drive did not answer','The drive did not answer within 5 seconds. You can try "Refresh health".'),
+ virtual:none('Virtual disk','A virtual disk has no hardware of its own to report on.',{unread:1}),
+ network:none('Network drive','Network drives are never asked for health data.',{unread:1}),
+ cloud:none('Cloud drive','Cloud drives are never asked for health data.',{unread:1}),
+ removed:none('The drive was removed','The drive was removed while its health was being read.'),
+ system:none('Not available on this system yet','Folder Lookup can read drive health on Windows only for now.',{unread:1}),
+ values:none('Values read, no overall verdict','The drive sent single values, but no overall health report. None of the values is a warning sign.',{rows:sata(NA,'35 °C','22,951',NONE,'0','0','0')})
+};
+HL.several={v:'Caution',line:'On 2 disks, worst shown',why:'This drive is spread over 2 disks and takes the worst verdict. Disk 3: reallocated sectors are above 0 (12), pending sectors are above 0 (3).',disks:[['Disk 2',HL.goodHdd],['Disk 3',HL.caution]]};
+HL.severalGap={v:'Not available',line:'1 of 2 disks gave no verdict',why:'This drive is spread over 2 disks. Disk 2 is good, but Disk 3 gave no verdict, so there is none for the whole drive.',disks:[['Disk 2',HL.goodHdd],['Disk 3',HL.silent]]};
+HL.sharedD={...HL.good2,line:'No problems. Same disk as P:',also:'P:'};
+HL.sharedP={...HL.good2,line:'No problems. Same disk as D:',also:'D:'};
+const HEALTH={'C:\\':HL.good,'D:\\':HL.good2,'E:\\':HL.goodHdd,'F:\\':HL.admin,'N:\\':HL.network,'G:\\':HL.admin};
+const FIXED=h=>[HL.network,HL.cloud,HL.virtual,HL.system].includes(h);
+function healthBody(p,h){
+  const hdd=drv(p)[1]==='HDD'; /* wear never applies to a hard disk, whatever else it reports */
+  const table=x=>`<dl class="hv">${x.rows.map(([n,t])=>[n,hdd&&n==='SSD wear'?NONE:t]).map(([n,t])=>`<div class="${x.mark?.includes(n)?'hit':''}"><dt>${n}</dt><dd class="${t.t?'na':''}">${x.mark?.includes(n)?ic('warn',14):''}${t.t||t}</dd></div>`).join('')}</dl>`;
+  const advice={Good:'"Good" does not guarantee that the drive will not fail. Keep a backup of anything you need.',Caution:'Back up this drive soon. This drive may still work for a long time, but it shows early warning signs.',Failing:'Back up this drive now, then replace it. It may stop working without further warning.'}[h.v];
+  return `<div class="hsum">${verdict(h.v)}<p>${h.why||'The drive is being asked now. This takes 5 seconds at most.'}</p></div>
+   ${advice&&h.v!=='Good'?`<div class="box ${h.v==='Failing'?'bad-t':'note'}">${ic('warn')}<p>${advice}</p></div>`:''}
+   ${h.also?`<p>${h.also} is on the same disk, so it has the same reading.</p>`:''}
+   ${h.disks?h.disks.map(([n,d])=>`<section class="hdisk"><div class="hsum"><h3 class="h-part">${n}</h3>${verdict(d.v)}</div>${d===HL.silent?`<p class="sub">${d.why}</p>`:table(d)}</section>`).join(''):h.rows&&!h.unread?table(h):''}
+   ${h.v==='Good'?`<p class="sub">${advice}</p>`:''}
+   <p class="sub small">${h.v==='Checking...'?'Not read yet.':h.unread?'Not read.':h.rows===EMPTY?`Tried on ${READ}.`:`Read on ${READ}.`} Folder Lookup only reads. It changes nothing on the drive.</p>`;
+}
+const LOSS='Scan results not saved in history are lost.';
 const E_WIN='This is a protected system folder. Folder Lookup never scans it, so no scan was started. Choose another folder.';
 const E_READ='You do not have permission to read this folder, so no scan was started.';
 const E_GONE='This folder does not exist. Check the spelling, or choose it with the folder picker.';
 function startScreen(root,o={}){
-  const m={queue:['C:\\'],drives:['C:\\','D:\\','E:\\','F:\\','N:\\'],scan:'full',mode:'normal',cloud:false,path:'',err:'',...o};
+  const m={queue:['C:\\'],drives:['C:\\','D:\\','E:\\','F:\\','N:\\'],scan:'full',mode:'normal',cloud:false,path:'',err:'',health:HEALTH,details:null,admin:'',elevated:false,system:'windows',lost:[],...o};
+  m.health={...m.health};
   const check=p=>/^c:\\windows(\\|$)/i.test(p)?E_WIN:/^d:\\payroll/i.test(p)?E_READ:!drv(p)||!/^.:\\(Users|Projects|Media|Backup|$)/i.test(p)||/2019/.test(p)?E_GONE:'';
   const cap=b=>b<TB?size(b).replace(/\.\d+/,''):size(b);
   const kind=d=>d[1]==='Unknown'?'Type unknown':d[1];
   const radio=(name,v,t,d)=>`<label class="opt"><input type="radio" name="${name}" value="${v}" ${m[name]===v?'checked':''}><b>${t}</b><span class="sub small">${d}</span></label>`;
+  /* The card holds two controls: the upper part selects the drive, "Health details" opens the reading. */
+  const card=p=>{const d=DRIVES[p],q=m.queue.indexOf(p),h=m.health[p];return `<div class="drive ${q>=0?'on':''}"><button class="sel" data-d="${esc(p)}" aria-pressed="${q>=0}"><span class="top"><span class="letter cut">${esc(short(p))}</span><span class="cut">${d[0]}</span><span class="badge ${d[1]==='Unknown'?'note':'plain'}">${kind(d)}</span></span>${ruler((d[3]-d[4])/d[3]*100)}<span class="cap small"><span>${cap(d[4])} free of ${cap(d[3])}</span><span class="sub">${q>=0?`Scan ${q+1}`:d[2]}</span></span></button>
+    <div class="hl"><div class="hrow">${verdict(h.v)}<button class="lnk" data-h="${esc(p)}" aria-label="Health details for ${esc(short(p))}">Health details</button></div><p class="small sub">${h.line}</p></div></div>`};
+  const busy=()=>m.drives.some(p=>m.health[p]===HL.checking);
+  const healthHead=()=>`<div class="group"><div class="hhead"><h3 class="h-part">Drives</h3>${m.system==='other'?'':`<span class="sub small" role="status">${busy()?'Reading drive health...':'Health read at 14:02'}</span><button class="btn" id="refresh" ${busy()?'disabled':''}>Refresh health</button>`}</div>`;
+  /* Offered only without administrator rights and only when a drive says "needs administrator" (AC-14.14). */
+  const offer=()=>{
+    const need=m.drives.filter(p=>m.health[p]===HL.admin).map(short);
+    if(m.elevated||m.system==='other'||!need.length)return '';
+    const msg={declined:['note','info','<b>Permission was not given.</b> Nothing changed, and your scan order is kept.'],failed:['bad-t','warn','<b>The app could not restart as administrator.</b> Nothing changed, and your scan order is kept. You can try again.']}[m.admin];
+    const off={busy:'Not possible while a scan is running. Wait for it to finish, or cancel it.',waiting:'Waiting for your answer in the Windows prompt.'}[m.admin];
+    return `<section class="offer" aria-label="Run as administrator">${msg?`<div class="box ${msg[0]}" role="${m.admin==='failed'?'alert':'status'}">${ic(msg[1])}<p>${msg[2]}</p></div>`:''}<div class="orow"><div class="grow"><p><b>${need.join(' and ')} may report more health data with administrator rights.</b></p><p class="sub small" id="offer-why">Folder Lookup restarts and uses these rights only to read drive health. ${LOSS} Windows asks you first.</p>${off?`<p class="small off" role="status">${ic(m.admin==='busy'?'info':'clock',14)}<span>${off}</span></p>`:''}</div><button class="btn" id="elevate" aria-describedby="offer-why" ${off?'disabled':''}>${ic('shield')}Run as administrator</button></div></section>`;
+  };
   const draw=()=>{
     const odd=m.queue.filter(p=>drv(p)[2]!=='NTFS'), slow=m.queue.map(p=>({HDD:` ${esc(p)} is a hard disk, so it takes longer.`,Unknown:` ${esc(p)} is read like a hard disk, because its type is unknown.`}[drv(p)[1]]||'')).join('');
     const next=m.scan==='quick'?'06-messages.html#admin':'02-progress.html#'+(m.queue.length>1?'queue':m.mode);
     root.innerHTML=shell(`${m.banner||''}<div class="start"><div class="pick"><div><h2 class="h-screen">What do you want to measure?</h2><p class="sub">Folder Lookup only reads. It never changes, moves or opens your files.</p></div>
-    <div class="drives">${m.drives.map(p=>{const d=DRIVES[p],q=m.queue.indexOf(p);return `<button class="drive" data-d="${esc(p)}" aria-pressed="${q>=0}"><span class="top"><span class="letter">${p.slice(0,2)}</span><span class="cut">${d[0]}</span><span class="badge ${d[1]==='Unknown'?'note':'plain'}">${kind(d)}</span></span>${ruler((d[3]-d[4])/d[3]*100)}<span class="cap small"><span>${cap(d[4])} free of ${cap(d[3])}</span><span class="sub">${q>=0?`Scan ${q+1}`:d[2]}</span></span></button>`}).join('')}</div>
+    ${healthHead()}<div class="drives">${m.drives.map(card).join('')}</div>${offer()}</div>
     <div><label class="h-part" for="path">Or scan one folder</label><form class="pathrow"><input class="field ${m.err?'bad':''}" id="path" placeholder="Paste a path, for example D:\\Projects" value="${esc(m.path)}" ${m.err?'aria-invalid="true" aria-describedby="perr"':''} autocomplete="off" spellcheck="false"><button class="btn">Add</button><button class="btn" type="button" id="browse">${ic('folder')}Choose folder</button></form>
     ${m.err?`<p class="err" id="perr" role="alert" style="margin-top:8px">${ic('warn')}<span>${m.err}</span></p>`:''}</div></div>
-    <div class="plan"><div class="body"><section><h3 class="h-part">Scan order</h3>${m.queue.length?`<ol class="queue">${m.queue.map((p,i)=>`<li><span class="n num">${i+1}</span><span class="grow cut" title="${esc(p)}">${esc(p)}</span><span class="small sub">${kind(drv(p))}</span><button class="btn quiet icon" data-rm="${i}" aria-label="Remove ${esc(p)}">${ic('x',14)}</button></li>`).join('')}</ol>`:'<p class="sub" style="margin-top:6px">Nothing here yet. Click a drive or add a folder.</p>'}</section>
+    <div class="plan"><div class="body"><section><h3 class="h-part">Scan order</h3>${m.queue.length?`<ol class="queue">${m.queue.map((p,i)=>`<li><span class="n num">${i+1}</span><span class="grow cut" title="${esc(p)}">${esc(p)}</span><span class="small sub">${/^.:\\.|^\/./.test(p)&&!DRIVES[p]?'Folder':kind(drv(p))}</span><button class="btn quiet icon" data-rm="${i}" aria-label="Remove ${esc(p)}">${ic('x',14)}</button>${m.lost.includes(p)?`<p class="err small">${ic('warn',14)}<span>This window cannot see it with administrator rights, so it cannot be scanned here.</span></p>`:''}</li>`).join('')}</ol>`:'<p class="sub" style="margin-top:6px">Nothing here yet. Click a drive or add a folder.</p>'}</section>
     <fieldset><legend class="h-part">Scan type</legend>${radio('scan','quick','Quick',`Approximate sizes in a short time. May ask for more access first.${m.scan==='quick'&&odd.length?` ${esc(odd.join(', '))} is not NTFS, so it gets a full scan.`:''}`)}${radio('scan','full','Full','Exact sizes. No extra access needed.')}</fieldset>
     <fieldset><legend class="h-part">Scan mode</legend>${radio('mode','normal','Normal','Stays in the background while you work. Each full scan stops at 500,000 files and folders.')}${radio('mode','performance','Performance',`As fast as the drive allows, with no file limit.${m.mode==='performance'?slow:''}`)}</fieldset>
     <label class="opt" style="padding:0"><input type="checkbox" id="cloud" ${m.cloud?'checked':''}><b>Include cloud folders</b><span class="sub small">OneDrive and Google Drive. Nothing is downloaded.</span></label></div>
@@ -154,6 +248,16 @@ function startScreen(root,o={}){
     $$('[data-d]',root).forEach(b=>b.onclick=()=>{const p=b.dataset.d,i=m.queue.indexOf(p);i<0?m.queue.push(p):m.queue.splice(i,1);re(`[data-d="${CSS.escape(p)}"]`)});
     $$('[data-rm]',root).forEach(b=>b.onclick=()=>{m.queue.splice(+b.dataset.rm,1);re('#path')});
     for(const k of ['scan','mode'])$$(`[name=${k}]`,root).forEach(r=>r.onchange=()=>{m[k]=r.value;re(`[value=${r.value}]`)});
+    $$('[data-h]',root).forEach(b=>b.onclick=()=>{m.details=b.dataset.h;draw();$('#hclose',root).focus()});
+    const rf=()=>{const old={...m.health};for(const p of m.drives)if(!FIXED(old[p]))m.health[p]=HL.checking;draw();setTimeout(()=>{if(!root.isConnected)return;for(const p of m.drives)m.health[p]=old[p]===HL.asleep?HL.goodHdd:old[p];draw()},1200)};
+    {const b=$('#refresh',root);if(b)b.onclick=rf}
+    const el=$('#elevate',root);if(el)el.onclick=()=>{location.href='07-health.html#admin-waiting'};
+    if(m.details){
+      const p=m.details,h=m.health[p],close=()=>{m.details=null;re(`[data-h="${CSS.escape(p)}"]`)};
+      dialog(root,{title:`Health of ${esc(short(p))} (${DRIVES[p][0]})`,body:healthBody(p,h),foot:`${m.system==='other'||FIXED(h)?'':`<button class="btn left" id="hrefresh" ${busy()?'disabled':''}>Refresh health</button>`}<button class="btn main" id="hclose">Close</button>`});
+      $('#hclose',root).onclick=close;$('.scrim',root).onkeydown=e=>{if(e.key==='Escape')close()};
+      const b=$('#hrefresh',root);if(b)b.onclick=rf;
+    }
     $('#cloud',root).onchange=e=>{m.cloud=e.target.checked};
     const add=p=>{m.err=check(p);m.path=m.err?p:'';if(!m.err&&!m.queue.includes(p))m.queue.push(p);re('#path')};
     $('form',root).onsubmit=e=>{e.preventDefault();const p=$('#path',root).value.trim();if(p)add(p)};

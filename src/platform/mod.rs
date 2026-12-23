@@ -8,7 +8,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::core::contract::{CoreError, DriveInfo, DriveKind};
+use std::sync::Arc;
+
+use crate::core::contract::{CoreError, DiskHealth, DriveInfo, DriveKind, Unavailable};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -19,7 +21,13 @@ mod std_fs;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+mod windows_elevate;
+#[cfg(windows)]
 mod windows_fs;
+#[cfg(windows)]
+mod windows_health;
+#[cfg(windows)]
+mod windows_health_admin;
 
 pub use std_fs::StdReader;
 
@@ -294,6 +302,26 @@ pub(crate) fn spawn_detached(program: &str, args: &[OsString]) -> Result<(), Cor
     Ok(())
 }
 
+/// The device requests behind disk health (F14). Read only. `core::health` decides which
+/// drives are asked and when; an implementation only sends the queries of `plan\specs.md`.
+/// Calls may block; they are made from worker threads.
+pub trait HealthProbe: Send + Sync {
+    /// The numbers of the physical disks under a drive.
+    fn disks_of(&self, drive: &DriveInfo) -> Result<Vec<u32>, Unavailable>;
+
+    /// One disk through the route that needs no administrator rights.
+    fn read_disk(&self, disk: u32) -> DiskHealth;
+
+    /// The administrator route, for a disk whose normal reading was `normal`. Called only
+    /// when the app is elevated. Returns `normal`, with what could be added.
+    fn read_disk_elevated(&self, normal: DiskHealth) -> DiskHealth;
+}
+
+/// The health queries of this operating system.
+pub fn health_probe() -> Arc<dyn HealthProbe> {
+    Arc::new(CurrentProbe)
+}
+
 /// The one trait that hides the operating system.
 pub trait Platform: Send + Sync {
     /// Short name for diagnostics: `"windows"`, `"macos"` or `"linux"`.
@@ -328,6 +356,10 @@ pub trait Platform: Send + Sync {
     /// True when the app can restart itself with administrator rights.
     fn can_elevate(&self) -> bool;
 
+    /// True when this process has administrator rights. Read from the system on each call,
+    /// never stored in a file.
+    fn is_elevated(&self) -> bool;
+
     /// Restarts the app elevated with `args` (validated, never a shell string). Windows only.
     fn relaunch_elevated(&self, args: &[std::ffi::OsString]) -> Result<(), CoreError>;
 
@@ -361,10 +393,16 @@ pub trait Platform: Send + Sync {
 
 #[cfg(target_os = "linux")]
 use linux::LinuxPlatform as Current;
+#[cfg(target_os = "linux")]
+use linux::LinuxPlatform as CurrentProbe;
+#[cfg(target_os = "macos")]
+use macos::MacPlatform as CurrentProbe;
 #[cfg(target_os = "macos")]
 use macos::MacPlatform as Current;
 #[cfg(windows)]
 use windows::WindowsPlatform as Current;
+#[cfg(windows)]
+use windows_health::WindowsHealth as CurrentProbe;
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 compile_error!("Folder Lookup supports Windows, macOS and Linux only.");

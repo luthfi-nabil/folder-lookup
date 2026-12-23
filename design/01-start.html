@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Folder Lookup mockup, task D2 (Start). Covers AC-1.1 to 1.4, 4.1, 4.5, 4.6, 5.4, 5.5, 12.1.
+<!-- Folder Lookup mockup, task D2 (Start). Covers AC-1.1 to 1.4, 4.1, 4.5, 4.6, 5.4, 5.5, 12.1, 14.1, 14.6, 14.14.
      The screen itself is startScreen() in mock.js, because the Messages screen reuses it.
      Sample data only: nothing here reads the real file system. -->
 <html lang="en">
@@ -13,7 +13,9 @@ const S1={
   'no-read':{path:'D:\\Payroll',err:E_READ},
   windows:{queue:[],path:'C:\\Windows',err:E_WIN},
   unknown:{drives:['C:\\','D:\\','E:\\','F:\\','N:\\','G:\\'],queue:['G:\\'],mode:'performance'},
-  cloud:{cloud:true}
+  cloud:{cloud:true},
+  checking:{health:{'C:\\':HL.checking,'D:\\':HL.checking,'E:\\':HL.checking,'F:\\':HL.checking,'N:\\':HL.network}},
+  folder:{queue:['C:\\','D:\\Projects']}
 };
-page('01-start.html',(id,el)=>startScreen(el,structuredClone(S1[id])));
+page('01-start.html',(id,el)=>startScreen(el,{...S1[id],queue:[...(S1[id].queue||['C:\\'])]}));
 </script></body></html>

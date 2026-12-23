@@ -3,8 +3,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::{AppDirs, DirReader, FileIdentity, Platform, QuickScanSupport, RawEntry, StdReader};
-use crate::core::contract::{CoreError, DriveInfo, DriveKind};
+use super::{
+    AppDirs, DirReader, FileIdentity, HealthProbe, Platform, QuickScanSupport, RawEntry, StdReader,
+};
+use crate::core::contract::{CoreError, DiskBus, DiskHealth, DriveInfo, DriveKind, Unavailable};
 
 pub struct LinuxPlatform;
 
@@ -57,6 +59,10 @@ impl Platform for LinuxPlatform {
     }
 
     fn can_elevate(&self) -> bool {
+        false
+    }
+
+    fn is_elevated(&self) -> bool {
         false
     }
 
@@ -133,5 +139,20 @@ impl DirReader for LinuxPlatform {
             // SAFETY: plain system call with integer arguments; failure is ignored.
             unsafe { setpriority(0, 0, 10) };
         }
+    }
+}
+
+/// Disk health is prepared only (AC-14.13).
+impl HealthProbe for LinuxPlatform {
+    fn disks_of(&self, _drive: &DriveInfo) -> Result<Vec<u32>, Unavailable> {
+        Err(Unavailable::NotSupportedOnSystem)
+    }
+
+    fn read_disk(&self, disk: u32) -> DiskHealth {
+        DiskHealth::nothing(disk, DiskBus::Unknown, Unavailable::NotSupportedOnSystem)
+    }
+
+    fn read_disk_elevated(&self, normal: DiskHealth) -> DiskHealth {
+        normal
     }
 }

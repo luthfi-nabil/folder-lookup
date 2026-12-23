@@ -1,5 +1,5 @@
 //! Windows implementation of [`Platform`]. B4 filled in drives, drive type and protected folders,
-//! B5 the directory reader (`windows_fs.rs`); the other methods are still stubs (B8, B13).
+//! B5 the directory reader (`windows_fs.rs`), H9 the administrator restart (`windows_elevate.rs`).
 
 use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Ioctl::{
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
+use super::windows_elevate;
 use super::windows_fs::{extend, has_cloud_attributes, WindowsReader};
 use super::{AppDirs, DirReader, FileIdentity, Platform, QuickScanSupport, RawEntry};
 use crate::core::contract::{CoreError, DriveInfo, DriveKind};
@@ -145,8 +146,12 @@ impl Platform for WindowsPlatform {
         true
     }
 
-    fn relaunch_elevated(&self, _args: &[OsString]) -> Result<(), CoreError> {
-        Err(CoreError::NotImplemented("administrator relaunch"))
+    fn is_elevated(&self) -> bool {
+        windows_elevate::is_elevated()
+    }
+
+    fn relaunch_elevated(&self, args: &[OsString]) -> Result<(), CoreError> {
+        windows_elevate::relaunch(args)
     }
 
     fn show_in_file_manager(&self, path: &Path) -> Result<(), CoreError> {

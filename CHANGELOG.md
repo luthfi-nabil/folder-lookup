@@ -3,6 +3,35 @@
 All notable changes to Folder Lookup are recorded here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
 
+## [0.1.1] - 2026-12-24
+
+Release candidate. Reviewed on 2026-12-23: merge-ready for Windows, no blocking findings. Not packaged and not handed out.
+
+### Added
+- Drive cards show the remaining life under the drive size ("Life left: 97%", 100% minus wear, never below 0%). No line when the wear is unknown or does not apply.
+- Disk health (read only) on Windows: one word per drive card ("Good", "Caution", "Failing", "Checking...", "Not available") with its reason; "Health details" view (verdict and reason, SMART status, temperature, power-on hours, SSD wear, reallocated sectors, reading time; NVMe spare capacity and media errors); "Refresh health". Read once when the drive list loads and on request; a drive that does not answer within 5 seconds shows "Not available". Network, cloud and optical drives are not queried. Serial numbers are not read. Readings are kept in memory only.
+- "Run as administrator" button, shown only when the app is not elevated and a drive says "needs administrator". It opens the Windows permission prompt; the app restarts only if the user accepts, keeps the start screen, and starts no scan by itself.
+- Original Folder Lookup logo and icon set (`app\design\logo\`): window icon, taskbar, `folder-lookup.exe` icon, installer icon, and the mark in the app header.
+
+### Changed
+- README and user guide show the logo and describe disk health and the administrator button.
+- Timing tests in `core\health.rs` and `core\scan_full.rs` no longer depend on short sleeps (test code only).
+- A sector count above 65,535 (SATA attributes 5, 197, 198) shows "Not available" and never causes "Caution" or "Good" (AC-14.22).
+- NVMe warning bits 6 and 7 do not change the verdict. A "Good" drive with one of them set says "Unknown warning flag, no known problem", never "no warnings" (AC-14.23).
+- The program carries version details (file and product version 0.1.1) in its Windows resource (Tester D-3).
+- Developer-reported fixes for Reviewer minor findings M2 to M6 (restart messages, start points, demo mode, NVMe log check). Not yet re-checked by the Reviewer or the Tester.
+
+### Fixed
+- AC-15.6: the README and user guide show the logo (Tester D-1).
+
+### Not verified in 0.1.1
+- SATA and USB drives (no real hardware tested).
+- The Windows permission prompt, the restart, and the elevated health reading (not run).
+- The icon on screen in the window, taskbar, Explorer, installer, shortcuts and installed-apps list (not checked).
+- macOS: not run, and its `cargo check` not run.
+- Packaging: `package.ps1` and the installer have not been run for 0.1.1.
+- The MSVC toolchain build gets no program icon (Tester D-3, open). Version details are added.
+
 ## [0.1.0] - 2026-12-20
 
 First version. Windows 11 x64 is built and tested; macOS and Linux code is prepared but not run.

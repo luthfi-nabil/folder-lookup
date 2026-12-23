@@ -9,11 +9,12 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::contract::*;
+use super::health;
 use super::query::{self, QueryData, QueryIndex};
 
 const MAX_FAKE_DEPTH: u16 = 10;
@@ -748,6 +749,118 @@ pub fn root_children(tree: &FakeTree) -> HashSet<NodeId> {
     tree.children(0).collect()
 }
 
+// ---------------------------------------------------------------------------
+// Fake drive health (F14), so every state of the health UI can be built and tried
+// ---------------------------------------------------------------------------
+
+/// How many scripted states [`fake_drive_health`] has.
+pub const FAKE_HEALTH_CASES: usize = 10;
+
+fn fake_nvme(disk: u32) -> DiskHealth {
+    let mut h = DiskHealth::nothing(disk, DiskBus::Nvme, Unavailable::NotReported);
+    h.nvme_warning = Some(0);
+    h.unavailable = None;
+    h.temperature_c = Reading::Known(38);
+    h.power_on_hours = Reading::Known(4_210);
+    h.wear_percent = Reading::Known(3);
+    h.spare_percent = Reading::Known(100);
+    h.spare_threshold = Reading::Known(10);
+    h.media_errors = Reading::Known(0);
+    h.reallocated = Reading::DoesNotApply;
+    h.pending = Reading::DoesNotApply;
+    h.uncorrectable = Reading::DoesNotApply;
+    h
+}
+
+fn fake_silent(disk: u32, bus: DiskBus, why: Unavailable) -> DiskHealth {
+    let mut h = DiskHealth::nothing(disk, bus, why);
+    h.spare_percent = Reading::DoesNotApply;
+    h.spare_threshold = Reading::DoesNotApply;
+    h.media_errors = Reading::DoesNotApply;
+    h
+}
+
+/// Scripted state number `case % FAKE_HEALTH_CASES` for the drive at `root`: good, caution,
+/// failing, needs administrator, not supported, did not answer, asleep, network, two disks
+/// with one silent, and partly available (values but no verdict).
+pub fn fake_drive_health(root: PathBuf, case: usize) -> DriveHealth {
+    let case = case % FAKE_HEALTH_CASES;
+    let disk = case as u32;
+    let disks = match case {
+        0 => vec![fake_nvme(disk)],
+        1 => {
+            let mut h = fake_nvme(disk);
+            h.wear_percent = Reading::Known(93);
+            h.media_errors = Reading::Known(2);
+            vec![h]
+        }
+        2 => {
+            let mut h = fake_nvme(disk);
+            h.nvme_warning = Some(0b0000_0101);
+            h.spare_percent = Reading::Known(4);
+            vec![h]
+        }
+        3 => vec![fake_silent(
+            disk,
+            DiskBus::Sata,
+            Unavailable::NeedsAdministrator,
+        )],
+        4 => vec![fake_silent(disk, DiskBus::Usb, Unavailable::NotSupported)],
+        5 => vec![fake_silent(disk, DiskBus::Unknown, Unavailable::NoAnswer)],
+        6 => vec![fake_silent(disk, DiskBus::Sata, Unavailable::Asleep)],
+        7 => return health::not_queried(root, Unavailable::NetworkOrCloud),
+        8 => vec![
+            fake_nvme(disk),
+            fake_silent(disk + 1, DiskBus::Virtual, Unavailable::VirtualDisk),
+        ],
+        _ => {
+            let mut h = fake_silent(disk, DiskBus::Sata, Unavailable::NotReported);
+            h.temperature_c = Reading::Known(31);
+            h.power_on_hours = Reading::Known(18_002);
+            h.reallocated = Reading::Known(0);
+            h.wear_percent = Reading::DoesNotApply;
+            vec![h]
+        }
+    };
+    health::combine(root, disks)
+}
+
+/// A [`HealthService`] that answers with the scripted states, one drive after another.
+#[derive(Debug, Clone)]
+pub struct FakeHealthService {
+    /// The wait before each drive's answer, to show "Checking...".
+    pub delay: Duration,
+    /// The state of the first drive; the next drive gets the next one.
+    pub first_case: usize,
+}
+
+impl Default for FakeHealthService {
+    fn default() -> Self {
+        Self {
+            delay: Duration::from_millis(400),
+            first_case: 0,
+        }
+    }
+}
+
+impl HealthService for FakeHealthService {
+    fn read(&self, drives: Vec<DriveInfo>) -> Receiver<HealthEvent> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let me = self.clone();
+        std::thread::spawn(move || {
+            for (i, drive) in drives.into_iter().enumerate() {
+                std::thread::sleep(me.delay);
+                let health = fake_drive_health(drive.root, me.first_case + i);
+                if tx.send(HealthEvent::Drive(health)).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(HealthEvent::Finished);
+        });
+        rx
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,6 +883,37 @@ mod tests {
 
     fn no_cancel() -> CancelFlag {
         CancelFlag::new()
+    }
+
+    #[test]
+    fn fake_health_covers_every_verdict() {
+        let all: Vec<_> = (0..FAKE_HEALTH_CASES)
+            .map(|c| fake_drive_health(PathBuf::from("X"), c))
+            .collect();
+        for v in [
+            Verdict::Good,
+            Verdict::Caution,
+            Verdict::Failing,
+            Verdict::NotAvailable,
+        ] {
+            assert!(all.iter().any(|d| d.verdict == v), "{v:?}");
+        }
+        assert!(all.iter().any(DriveHealth::needs_administrator));
+        assert!(all.iter().any(|d| d.incomplete));
+        let service = FakeHealthService {
+            delay: Duration::ZERO,
+            first_case: 0,
+        };
+        let drive = DriveInfo {
+            root: PathBuf::from("X"),
+            label: None,
+            kind: DriveKind::Ssd,
+            total_bytes: 1,
+            free_bytes: 1,
+        };
+        let events: Vec<_> = service.read(vec![drive]).iter().collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1], HealthEvent::Finished);
     }
 
     #[test]

@@ -334,24 +334,36 @@ pub fn button_style(t: Tokens, kind: Btn) -> impl Fn(&Theme, button::Status) -> 
     }
 }
 
-/// A drive card: a framed button that gets the accent frame when it is in the queue.
-pub fn drive_card_style(
-    t: Tokens,
-    selected: bool,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+/// The frame of a drive card; it gets the accent line when the drive is in the queue.
+pub fn drive_card_frame(t: Tokens, selected: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| {
         let (bg, line, width) = if selected {
             (t.accent_soft, t.accent, 2.0)
-        } else if hovered {
-            (t.surface, t.accent, 1.0)
         } else {
             (t.surface, t.line, 1.0)
         };
-        button::Style {
+        container::Style {
+            text_color: Some(t.ink),
             background: Some(Background::Color(bg)),
-            text_color: t.ink,
             border: border(line, width, 6.0),
+            ..container::Style::default()
+        }
+    }
+}
+
+/// The upper part of a drive card, which selects the drive. It shows a line when pointed at.
+pub fn card_select_style(t: Tokens) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let line = if hovered {
+            t.accent
+        } else {
+            Color::TRANSPARENT
+        };
+        button::Style {
+            background: None,
+            text_color: t.ink,
+            border: border(line, 1.0, 4.0),
             shadow: Shadow::default(),
             snap: true,
         }

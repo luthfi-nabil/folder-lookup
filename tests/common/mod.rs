@@ -346,3 +346,119 @@ impl DirReader for VirtualReader {
         None
     }
 }
+
+/// The same text with everything inside comments, strings and characters blanked (line ends
+/// kept), so that a brace or an attribute written there is not taken for code.
+fn blanked(src: &str) -> Vec<u8> {
+    let b = src.as_bytes();
+    let mut out = b.to_vec();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &b[i..];
+        // `r"..."`, `r#"..."#` and their byte forms.
+        let raw = (rest[0] == b'r'
+            && (i == 0 || !ident(b[i - 1]) || (b[i - 1] == b'b' && (i < 2 || !ident(b[i - 2])))))
+        .then(|| rest[1..].iter().take_while(|c| **c == b'#').count())
+        .filter(|n| rest.get(1 + n) == Some(&b'"'));
+        let end = if rest.starts_with(b"//") {
+            i + rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len())
+        } else if rest.starts_with(b"/*") {
+            let (mut depth, mut j) = (1, i + 2);
+            while depth > 0 && j < b.len() {
+                if b[j..].starts_with(b"/*") {
+                    (depth, j) = (depth + 1, j + 2);
+                } else if b[j..].starts_with(b"*/") {
+                    (depth, j) = (depth - 1, j + 2);
+                } else {
+                    j += 1;
+                }
+            }
+            j
+        } else if let Some(hashes) = raw {
+            let close = format!("\"{}", "#".repeat(hashes));
+            let from = i + 2 + hashes;
+            from + src[from..].find(&close).expect("raw string ends") + close.len()
+        } else if rest[0] == b'"' {
+            let mut j = i + 1;
+            while b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            j + 1
+        } else if rest[0] == b'\'' && rest.get(1) == Some(&b'\\') {
+            i + 3
+                + rest[3..]
+                    .iter()
+                    .position(|c| *c == b'\'')
+                    .expect("char ends")
+                + 1
+        } else if rest[0] == b'\'' {
+            // One character and a quote is a literal; anything else is a lifetime.
+            match src[i + 1..].chars().next() {
+                Some(c) if b.get(i + 1 + c.len_utf8()) == Some(&b'\'') => i + 2 + c.len_utf8(),
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            }
+        } else {
+            i += 1;
+            continue;
+        };
+        for c in &mut out[i..end] {
+            if *c != b'\n' && *c != b'\r' {
+                *c = b' ';
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+/// A source file without its test-only items. Only the item under each `#[cfg(test)]` (or
+/// `#[cfg(all(test, ..))]`) is removed: product code written after it stays. The item must end
+/// in `;` or a `{}` block; any other shape panics, so nothing is hidden by a wrong guess.
+pub fn product_code(src: &str) -> String {
+    let mask = blanked(src);
+    let find = |from: usize, what: &[u8]| {
+        mask[from..]
+            .windows(what.len())
+            .position(|w| w == what)
+            .map(|at| from + at)
+    };
+    let next_test_item = |from: usize| {
+        [&b"#[cfg(test)]"[..], b"#[cfg(all(test"]
+            .iter()
+            .filter_map(|m| find(from, m))
+            .min()
+    };
+    let mut out = String::new();
+    let mut kept = 0;
+    while let Some(start) = next_test_item(kept) {
+        let (mut nest, mut braces, mut i) = (0i32, 0i32, start);
+        loop {
+            let c = *mask
+                .get(i)
+                .unwrap_or_else(|| panic!("test item at byte {start} does not end"));
+            i += 1;
+            match c {
+                b'(' | b'[' => nest += 1,
+                b')' | b']' => nest -= 1,
+                b'{' => braces += 1,
+                b'}' => {
+                    braces -= 1;
+                    assert!(braces >= 0, "unsupported test item at byte {start}");
+                    if braces == 0 && nest == 0 {
+                        break;
+                    }
+                }
+                b';' if braces == 0 && nest == 0 => break,
+                _ => {}
+            }
+        }
+        out.push_str(&src[kept..start]);
+        kept = i;
+    }
+    out.push_str(&src[kept..]);
+    out
+}

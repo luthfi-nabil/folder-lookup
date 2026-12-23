@@ -27,6 +27,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::settings::ThemeChoice;
+
 // ---------------------------------------------------------------------------
 // Limits from `plan\specs.md`
 // ---------------------------------------------------------------------------
@@ -887,6 +889,325 @@ pub trait ExportService: Send + Sync {
     ) -> Result<DestinationCheck, CoreError>;
     /// Writes the CSV. This and the app's own settings/history are the only writes the app makes.
     fn export(&self, request: &ExportRequest) -> Result<ExportReport, CoreError>;
+}
+
+// ---------------------------------------------------------------------------
+// Disk health (F14, task H3). Readings live in memory only (AC-14.11): nothing here is saved
+// or exported, and no type has a place for a drive serial number.
+// ---------------------------------------------------------------------------
+
+/// The longest the app waits for a drive (AC-14.7).
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Why a value or a whole health report is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Unavailable {
+    /// The drive may report more to an administrator (AC-14.8).
+    NeedsAdministrator,
+    /// The drive or its USB adapter does not support the query.
+    NotSupported,
+    /// Windows refused the query.
+    AccessRefused,
+    /// No answer within [`HEALTH_TIMEOUT`].
+    NoAnswer,
+    VirtualDisk,
+    /// Network and cloud drives are never queried.
+    NetworkOrCloud,
+    /// macOS and Linux for now (AC-14.13).
+    NotSupportedOnSystem,
+    /// The drive answered but did not give this value, or gave an implausible one.
+    NotReported,
+    /// The drive was removed during the reading.
+    Removed,
+    /// A sleeping disk that was left asleep. Not produced until task H1 proves the detection.
+    Asleep,
+    /// SATA attribute 5, 197 or 198 is above the sector count limit (AC-14.22).
+    UnclearSectorCount,
+}
+
+impl Unavailable {
+    /// The short reason shown after "Not available:".
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NeedsAdministrator => "needs administrator",
+            Self::NotSupported => "not supported by this drive or its USB adapter",
+            Self::AccessRefused => "access refused",
+            Self::NoAnswer => "the drive did not answer",
+            Self::VirtualDisk => "virtual disk",
+            Self::NetworkOrCloud => "network or cloud drive",
+            Self::NotSupportedOnSystem => "not supported on this system yet",
+            Self::NotReported => "not reported by the drive",
+            Self::Removed => "the drive was removed",
+            Self::Asleep => "asleep",
+            Self::UnclearSectorCount => "a sector count could not be read reliably",
+        }
+    }
+}
+
+/// One value of a health report: never a made-up number (AC-14.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading<T> {
+    Known(T),
+    /// Shown as "Not available".
+    Missing(Unavailable),
+    /// Shown as "Does not apply".
+    DoesNotApply,
+}
+
+impl<T: Copy> Reading<T> {
+    pub fn known(&self) -> Option<T> {
+        match self {
+            Self::Known(v) => Some(*v),
+            _ => None,
+        }
+    }
+}
+
+/// How a physical disk is connected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiskBus {
+    Nvme,
+    /// SATA and older ATA.
+    Sata,
+    Usb,
+    Virtual,
+    Network,
+    Other,
+    Unknown,
+}
+
+/// The drive's own yes or no about its condition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmartStatus {
+    NoWarning,
+    Warning,
+}
+
+/// The NVMe critical-warning bits that have a health rule: 0 to 5.
+const NVME_KNOWN_WARNINGS: u8 = 0x3F;
+
+/// What one physical disk said.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiskHealth {
+    /// The number Windows gives the physical disk. Not the serial number.
+    pub disk: u32,
+    pub bus: DiskBus,
+    /// The failure-prediction answer, when there is one the app trusts.
+    pub failure_predicted: Option<bool>,
+    /// The NVMe critical-warning flags, when the health log was read.
+    pub nvme_warning: Option<u8>,
+    pub temperature_c: Reading<i16>,
+    pub power_on_hours: Reading<u64>,
+    /// SSD wear in percent used. May be above 100.
+    pub wear_percent: Reading<u32>,
+    pub reallocated: Reading<u64>,
+    pub pending: Reading<u64>,
+    pub uncorrectable: Reading<u64>,
+    pub spare_percent: Reading<u32>,
+    pub spare_threshold: Reading<u32>,
+    pub media_errors: Reading<u64>,
+    /// Why there is no health report; `None` when there is one.
+    pub unavailable: Option<Unavailable>,
+    pub read_at: SystemTime,
+}
+
+impl DiskHealth {
+    /// A disk with nothing read: every value is missing for `why`.
+    pub fn nothing(disk: u32, bus: DiskBus, why: Unavailable) -> Self {
+        let m = Reading::Missing(why);
+        Self {
+            disk,
+            bus,
+            failure_predicted: None,
+            nvme_warning: None,
+            temperature_c: Reading::Missing(why),
+            power_on_hours: m,
+            wear_percent: Reading::Missing(why),
+            reallocated: m,
+            pending: m,
+            uncorrectable: m,
+            spare_percent: Reading::Missing(why),
+            spare_threshold: Reading::Missing(why),
+            media_errors: m,
+            unavailable: Some(why),
+            read_at: SystemTime::now(),
+        }
+    }
+
+    /// True when the drive returned a health report (NVMe log or failure-prediction answer).
+    pub fn has_report(&self) -> bool {
+        self.failure_predicted.is_some() || self.nvme_warning.is_some()
+    }
+
+    /// True when NVMe warning bit 6 or 7 is set. They have no health rule (AC-14.23).
+    pub fn has_unknown_warning_flag(&self) -> bool {
+        self.nvme_warning
+            .is_some_and(|f| f & !NVME_KNOWN_WARNINGS != 0)
+    }
+
+    /// True when the only warning is bit 6 or 7: the SMART status then says "Unknown warning
+    /// flag" without the warning marker.
+    pub fn only_unknown_warning_flag(&self) -> bool {
+        self.has_unknown_warning_flag()
+            && self.failure_predicted != Some(true)
+            && self
+                .nvme_warning
+                .is_some_and(|f| f & NVME_KNOWN_WARNINGS == 0)
+    }
+
+    /// The "SMART status" line of the details view. It is [`SmartStatus::Warning`] also for an
+    /// unknown flag alone: check [`Self::only_unknown_warning_flag`] first.
+    pub fn smart_status(&self) -> Reading<SmartStatus> {
+        let warning = match (self.failure_predicted, self.nvme_warning) {
+            (None, None) => {
+                return Reading::Missing(self.unavailable.unwrap_or(Unavailable::NotReported))
+            }
+            (predicted, flags) => predicted == Some(true) || flags.is_some_and(|f| f != 0),
+        };
+        Reading::Known(if warning {
+            SmartStatus::Warning
+        } else {
+            SmartStatus::NoWarning
+        })
+    }
+}
+
+/// The overall health word (AC-14.1). "Checking..." is the UI's state before the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verdict {
+    Good,
+    Caution,
+    Failing,
+    NotAvailable,
+}
+
+impl Verdict {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Good => "Good",
+            Self::Caution => "Caution",
+            Self::Failing => "Failing",
+            Self::NotAvailable => "Not available",
+        }
+    }
+}
+
+/// One rule that matched (`plan\specs.md`, "Verdict rules").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerdictReason {
+    FailurePredicted,
+    SpareLow,
+    ReliabilityReduced,
+    ReadOnlyMedia,
+    BackupMemoryFailed,
+    PersistentMemoryUnreliable,
+    TemperatureWarning,
+    WearHigh(u32),
+    MediaErrors(u64),
+    Reallocated(u64),
+    Pending(u64),
+    Uncorrectable(u64),
+    /// Why "Good": a report arrived and no rule matched.
+    NoWarnings,
+    /// Why "Good" instead of [`Self::NoWarnings`] when NVMe warning bit 6 or 7 is set
+    /// (AC-14.23).
+    UnknownWarningFlag,
+    /// Why "Not available".
+    NoReport(Unavailable),
+}
+
+impl fmt::Display for VerdictReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::FailurePredicted => write!(f, "The drive predicts a failure"),
+            Self::SpareLow => write!(f, "Spare capacity is low"),
+            Self::ReliabilityReduced => write!(f, "Reliability is reduced"),
+            Self::ReadOnlyMedia => write!(f, "The drive has become read-only"),
+            Self::BackupMemoryFailed => write!(f, "The backup memory has failed"),
+            Self::PersistentMemoryUnreliable => write!(f, "The persistent memory is unreliable"),
+            Self::TemperatureWarning => write!(f, "The drive reports a temperature warning"),
+            Self::WearHigh(p) => write!(f, "Wear is {p}% used"),
+            Self::MediaErrors(n) => write!(f, "Media errors: {n}"),
+            Self::Reallocated(n) => write!(f, "Reallocated sectors: {n}"),
+            Self::Pending(n) => write!(f, "Pending sectors: {n}"),
+            Self::Uncorrectable(n) => write!(f, "Uncorrectable sectors: {n}"),
+            Self::NoWarnings => write!(f, "The drive reports no warnings"),
+            Self::UnknownWarningFlag => write!(
+                f,
+                "The drive sets a warning flag this app does not know. No known problem is \
+                 reported"
+            ),
+            Self::NoReport(why) => write!(f, "Not available: {}", why.label()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assessment {
+    pub verdict: Verdict,
+    /// Every rule that matched; never empty.
+    pub reasons: Vec<VerdictReason>,
+}
+
+/// One physical disk of a drive with its verdict.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssessedDisk {
+    pub health: DiskHealth,
+    pub assessment: Assessment,
+}
+
+/// The health of one drive letter or mount (AC-14.10).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DriveHealth {
+    /// [`DriveInfo::root`] of the drive.
+    pub root: PathBuf,
+    /// Empty when the drive was not queried or has no physical disk.
+    pub disks: Vec<AssessedDisk>,
+    /// The worst verdict of the disks.
+    pub verdict: Verdict,
+    /// True when a disk of several gave no verdict; the card says so.
+    pub incomplete: bool,
+    /// Why nothing could be asked at all (no disks).
+    pub unavailable: Option<Unavailable>,
+}
+
+impl DriveHealth {
+    /// True when some disk may report more to an administrator.
+    pub fn needs_administrator(&self) -> bool {
+        self.disks
+            .iter()
+            .any(|d| d.health.unavailable == Some(Unavailable::NeedsAdministrator))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HealthEvent {
+    Drive(DriveHealth),
+    /// Always last.
+    Finished,
+}
+
+/// Reads drive health in the background (AC-14.6). Call once after the drive list loads and
+/// again for "Refresh health". One event per drive, as soon as it is known.
+pub trait HealthService: Send + Sync {
+    fn read(&self, drives: Vec<DriveInfo>) -> Receiver<HealthEvent>;
+}
+
+/// The start screen, carried over a restart as administrator (AC-14.20). It has no field that
+/// could start a scan or an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartScreenState {
+    /// Chosen drives and folders, in order.
+    pub starts: Vec<PathBuf>,
+    pub typed_path: String,
+    pub kind: ScanKind,
+    pub mode: ScanMode,
+    pub include_cloud: bool,
+    pub theme: ThemeChoice,
+    pub window_size: Option<(u32, u32)>,
+    /// The app-data folder of the process that restarted. Only compared, to tell the user
+    /// that another account's settings are in use. Never written to.
+    pub previous_data_dir: Option<PathBuf>,
 }
 
 #[cfg(test)]

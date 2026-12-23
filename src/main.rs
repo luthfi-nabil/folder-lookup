@@ -8,6 +8,9 @@
 
 mod ui;
 
+use folder_lookup::core::restart_state;
+
 fn main() -> iced::Result {
-    ui::run()
+    // Set when the app restarted itself as administrator: the start screen comes back.
+    ui::run(restart_state::from_process_args())
 }

@@ -714,6 +714,8 @@ mod tests {
         /// Listing this folder panics.
         panic_in: Option<PathBuf>,
         on_sizes: Option<Box<dyn Fn() + Send + Sync>>,
+        /// Something to run on each listing, with its number (0 is the start folder).
+        on_list: Option<Box<dyn Fn(usize) + Send + Sync>>,
     }
 
     impl DirReader for Mock {
@@ -725,6 +727,9 @@ mod tests {
                 panic!("test: listing panics");
             }
             let n = self.listed.fetch_add(1, Ordering::SeqCst);
+            if let Some(f) = &self.on_list {
+                f(n);
+            }
             if self.vanish_after.is_some_and(|v| n >= v) {
                 self.gone.store(true, Ordering::SeqCst);
             }
@@ -1264,32 +1269,30 @@ mod tests {
     fn cancel_keeps_the_partial_tree() {
         // AC-3.5.
         let b = base();
-        let mut m = Mock {
-            delay: Some(Duration::from_millis(15)),
-            ..Mock::default()
-        };
+        let mut m = Mock::default();
         let mut root = Vec::new();
         for i in 0..40 {
             root.push(dir(&format!("d{i}"), 10 + i as u128));
             m.dirs.insert(b.join(format!("d{i}")), many_files(3));
         }
         m.dirs.insert(b.clone(), root);
-        let control = ScanControl::new();
-        let r = std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(Duration::from_millis(60));
-                control.cancel_this();
-            });
-            run_with(&m, &b, &full_perf(), Limits::default(), 1, &control)
-        });
+        // "Cancel" arrives while the fifth subfolder is being listed, not after some time.
+        let control = std::sync::Arc::new(ScanControl::new());
+        let c2 = std::sync::Arc::clone(&control);
+        m.on_list = Some(Box::new(move |n| {
+            if n == 5 {
+                c2.cancel_this();
+            }
+        }));
+        let r = run_with(&m, &b, &full_perf(), Limits::default(), 1, &control);
         assert_eq!(
             r.outcome.state,
             ResultState::Partial(PartialReason::Cancelled)
         );
         let t = &r.outcome.tree;
         assert!(t.is_finished());
-        assert!(t.summary().file_count > 0, "what was found is kept");
-        assert!(t.summary().file_count < 120, "the scan stopped early");
+        assert_eq!(t.summary().file_count, 15, "what was found is kept");
+        assert_eq!(m.listed.load(Ordering::SeqCst), 6, "the scan stopped there");
     }
 
     #[test]

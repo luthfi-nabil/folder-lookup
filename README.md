@@ -1,8 +1,25 @@
 # Folder Lookup (code)
 
-Folder Lookup is a desktop app that shows how much space each folder and file uses. You pick a drive or a folder, the app scans it, and you browse the result as a tree. You can search, sort and filter the result, open an item in Explorer, export the result to CSV, and compare two earlier scans of the same folder.
+![Folder Lookup logo](design/logo/export/logo-256.png)
 
-**Version 0.1.0** (first version, release candidate; the version in `Cargo.toml` is 0.1.0). See `CHANGELOG.md` for what changed and `..\docs\release-notes.md` for what is not verified yet.
+Folder Lookup is a desktop app that shows how much space each folder and file uses. You pick a drive or a folder, the app scans it, and you browse the result as a tree. You can search, sort and filter the result, open an item in Explorer, export the result to CSV, and compare two earlier scans of the same folder. It also shows what each drive reports about its own health.
+
+**Version 0.1.1** (release candidate; the version in `Cargo.toml` is 0.1.1). The Reviewer's review of 2026-12-23 found it merge-ready for Windows, with no blocking findings. It is not packaged and not handed out yet. See `CHANGELOG.md` for what changed and `..\docs\release-notes.md` for what is not verified yet.
+
+## What is new in 0.1.1
+
+- **Disk health (read only).** Each drive card on the start screen shows one word: "Good", "Caution", "Failing", "Checking..." or "Not available". "Health details" shows the verdict and its reason, SMART status, temperature, power-on hours, SSD wear, reallocated sectors and the time of the reading. "Refresh health" reads again. The app never writes to a drive, runs a self-test or changes a drive setting. Network, cloud and optical drives are not queried. The drive serial number is not read. Readings are kept in memory only.
+- **Life left.** Under the drive size, a card shows "Life left: 97%" (100% minus wear, never below 0%). There is no line when the wear is unknown or does not apply.
+- **Run as administrator.** A drive whose health cannot be read without administrator rights shows "Not available: needs administrator". SATA and USB drives are not yet proved on real hardware, so they may show this. If at least one drive says so, and the app is not already running as administrator, a **Run as administrator** button appears. It opens the Windows permission prompt. The app restarts only if you accept; it never elevates by itself and does not start elevated next time. Declining keeps the app as it was. The elevated route reads health only.
+- **Logo and icon.** The Folder Lookup mark is used for the window, the taskbar, `folder-lookup.exe` and the installer.
+
+Limits of 0.1.1 health:
+
+- **Verdict rules.** "Failing" when the drive's failure-prediction flag is set, or an NVMe warning flag reports low spare, reduced reliability, read-only media, failed backup memory or unreliable persistent memory. "Caution" when the NVMe temperature flag is set, wear is 90 % or more, or media errors, reallocated, pending or uncorrectable sectors are above 0. "Good" needs a real health report from the drive; a temperature alone is not enough. Otherwise "Not available". The 90 % limit is a project choice, not a standard. A sector count (attributes 5, 197 and 198) above 65,535 shows "Not available", never "Caution" and never "Good". An NVMe warning flag the app does not know (bits 6 and 7) does not change the verdict; the card says "Unknown warning flag, no known problem".
+- **Not a guarantee.** "Good" does not mean the drive will not fail. For "Caution" or "Failing", make a backup. The app offers no repair.
+- **Values not reported** show "Not available", never 0.
+- **Not tested on real hardware yet:** SATA and USB drives, the elevated (administrator) route, and the restart itself. macOS and Linux return "Not available on this system yet".
+- **Folders and pasted paths** show no health.
 
 ## What is in 0.1.0
 
@@ -34,7 +51,7 @@ Tests check this, including a hash of every name, size, time and file content in
 
 | Platform | Status |
 |---|---|
-| Windows 11, x64 | Built and tested on one PC (see `..\docs\release-notes.md`). |
+| Windows 11, x64 | Built and tested on one PC (see `..\docs\release-notes.md`). Health was read on two NVMe drives. |
 | Windows 10, x64 | Targeted. Not tested. |
 | macOS | Code prepared. Not compiled (the Rust target was not installed) and not run. |
 | Linux | Code prepared. `cargo check` passes for `x86_64-unknown-linux-gnu`. Not run. The Linux test suite was not run. |
@@ -59,7 +76,7 @@ cargo build --release
 .\target\release\folder-lookup.exe     # release build
 ```
 
-Start the app normally, not as administrator. Use the release build for anything that measures speed.
+Start the app normally, not as administrator. Use the release build for anything that measures speed. The **Run as administrator** button (0.1.1) is optional and appears only when a drive needs it; see "What is new in 0.1.1".
 
 `Cargo.lock` pins `ordered-float` to 5.0.0, because newer versions need Rust 1.90.
 
@@ -84,7 +101,9 @@ cargo test --release -- --ignored --test-threads=1
 
 Some ignored tests write to the real history folder. Point `APPDATA` at a scratch folder before running them (see the Tester's note D-2 in `..\Progress\tester-2026-12-19.md`).
 
-Last recorded run (Tester, T2 acceptance run): `cargo test --no-fail-fast` finished with 0 failures. The counts were 189 core library tests, 65 UI tests and 48 integration tests, with 3 library tests and 3 timing tests ignored. `cargo check` passes for Linux. macOS was not checked.
+Last recorded run for 0.1.1 (Tester, 2026-12-23): `cargo test` had one failing test, AC-15.6 (the mark missing from the README and user guide). The README and user guide now show the mark. The Reviewer re-ran the tests on 2026-12-23 (two runs, default threads): 390 passed, 0 failed, 7 ignored, and AC-15.6 passes. The Tester's record has not been updated yet.
+
+Last recorded run for 0.1.0 (Tester, T2 acceptance run): `cargo test --no-fail-fast` finished with 0 failures. The counts were 189 core library tests, 65 UI tests and 48 integration tests, with 3 library tests and 3 timing tests ignored. `cargo check` passes for Linux. macOS was not checked.
 
 ## Test tree
 
@@ -117,6 +136,7 @@ app\
   Cargo.lock
   .gitignore
   README.md               this file
+  build.rs                embeds the program icon and version details (Windows only)
   src\
     main.rs               program entry point (window setup)
     lib.rs                library root used by the tests

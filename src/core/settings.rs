@@ -20,7 +20,7 @@ const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// Longest text kept for a filter box.
 const MAX_FILTER_TEXT: usize = 32;
 /// Window sizes outside this range are ignored.
-const WINDOW_RANGE: std::ops::RangeInclusive<u32> = 320..=16_384;
+pub(crate) const WINDOW_RANGE: std::ops::RangeInclusive<u32> = 320..=16_384;
 
 /// Theme choice (AC-12.3). `System` follows the operating system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -32,14 +32,14 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
         }
     }
-    fn parse(s: &str) -> Option<Self> {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
             "system" => Some(Self::System),
             "light" => Some(Self::Light),

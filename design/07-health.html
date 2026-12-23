@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Folder Lookup mockup, task H2 (Drive health, 0.2.0). Covers AC-14.1 to 14.8, 14.10, 14.12 to 14.16, 14.18 to 14.20.
+     Cards, details view and the administrator offer are in startScreen() and healthBody() in mock.js, because the
+     Start screen shows them too. Sample data only: nothing here reads a real drive. -->
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Health</title><link rel="stylesheet" href="style.css"></head>
+<body><script src="mock.js"></script><script>
+{
+const C='C:\\',D='D:\\',E='E:\\',F='F:\\',N='N:\\',K='K:\\',P='P:\\';
+/* Drives that report without administrator rights, so the offer stays out of the way unless a state is about it. */
+const base=(x={},o={})=>{const health={[C]:HL.good,[D]:HL.good2,[E]:HL.goodHdd,[N]:HL.network,...x};return {drives:Object.keys(health).sort(),health,...o}};
+const need=o=>base({[E]:HL.admin,[F]:HL.admin},{queue:[C,E],...o});
+const up=(html)=>banner('info','shield',html);
+const S7={
+  good:base({},{details:C}),
+  caution:base({[E]:HL.caution},{details:E}),
+  failing:base({[D]:HL.failing},{details:D}),
+  checking:base({[C]:HL.checking,[D]:HL.checking,[E]:HL.checking}),
+  partial:base({[E]:HL.partial},{details:E}),
+  'no-verdict':base({[E]:HL.tempOnly},{details:E}),
+  several:base({[E]:HL.several},{details:E}),
+  'several-gap':base({[E]:HL.severalGap},{details:E}),
+  shared:base({[D]:HL.sharedD,[P]:HL.sharedP}),
+  asleep:base({[E]:HL.asleep}),
+  reasons:{drives:[E,'S:\\','H:\\','V:\\',N,'O:\\','R:\\'],health:{[E]:HL.admin,'S:\\':HL.unsupported,'H:\\':HL.silent,'V:\\':HL.virtual,[N]:HL.network,'O:\\':HL.cloud,'R:\\':HL.removed},queue:[E]},
+  'reason-details':base({'H:\\':HL.silent},{details:'H:\\'}),
+  'other-system':{drives:['/','/Volumes/Archive'],health:{'/':HL.system,'/Volumes/Archive':HL.system},queue:['/'],system:'other'},
+  admin:need({}),
+  'admin-details':need({details:E}),
+  'admin-busy':need({admin:'busy',banner:banner('info','info','<b>Scanning C:\\.</b> 88,214 files found so far.','<a class="btn" href="02-progress.html#queue">Show progress</a>')}),
+  'admin-waiting':need({admin:'waiting'}),
+  declined:need({admin:'declined'}),
+  'restart-failed':need({admin:'failed'}),
+  elevated:base({[E]:HL.values,[F]:HL.unsupported},{drives:[C,D,E,F],queue:[C,E,N],lost:[N],elevated:true,banner:up('<b>Running as administrator, only to read drive health.</b> No scan was started. The next normal start is without these rights.')}),
+  'elevated-nothing':base({[E]:HL.unsupported,[F]:HL.unsupported,[K]:HL.refused},{drives:[C,D,E,F,K],queue:[C,E],elevated:true,banner:up('<b>Running as administrator, only to read drive health.</b> No scan was started. The next normal start is without these rights.')}),
+  'elevated-account':base({[E]:HL.values},{drives:[C,D,E],queue:[C,E],elevated:true,banner:up('<b>Running as administrator with another Windows account.</b> Settings and scan history come from that account. Your own are unchanged and return at the next normal start.')})
+};
+page('07-health.html',(id,el)=>startScreen(el,{...S7[id],queue:[...(S7[id].queue||[C])]}));
+}
+</script></body></html>
